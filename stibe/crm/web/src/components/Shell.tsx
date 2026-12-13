@@ -1,0 +1,665 @@
+"use client";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import {
+  House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare,
+  Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2,
+  Search, Crown, Coffee, RefreshCw, Settings, Moon, Sun, Bell, LogOut,
+  Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX
+} from "lucide-react";
+import Logo from "./Logo";
+import Enceladus from "./Enceladus";
+import InstallAppButton from "./InstallAppButton";
+import { api, useApi, token } from "@/lib/api";
+import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
+
+const NAV = [
+  ["/overview", "Dashboard", House],
+  ["/dashboard", "Marketing", LayoutDashboard],
+  ["/ads", "Ads Manager", Target],
+  ["/sales-dashboard", "Sales", TrendingUp],
+  ["/leads", "Leads", Users],
+  ["/messages", "Messages", MessageSquare],
+  ["/pipeline", "Pipeline", Kanban],
+  ["/calendar", "Calendar", CalendarDays],
+  ["/reminders", "Tasks", SquareCheckBig],
+  ["/reports", "Reports", BarChart3],
+  ["/forecast", "Forecast", TrendingUp],
+  ["/fee-payments", "Payments", IndianRupee],
+] as const;
+
+const EXTRA_ROUTES: [string, string][] = [
+  ["/settings", "Settings"],
+  ["/team", "Team"],
+  ["/calls", "Call Analytics"],
+  ["/promotions", "Promotions"],
+  ["/trash", "Trash"],
+  ["/ads/create", "Post an Ad"],
+];
+
+export default function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [sound, setSound] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileNav, setMobileNav] = useState(false);
+  const [menu, setMenu] = useState<"" | "break" | "notif">("");
+  const [cmd, setCmd] = useState(false);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<any[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [selIdx, setSelIdx] = useState(0);
+  const [brk, setBrk] = useState<string | null>(null);
+
+  const me = useApi<any>(ready ? "/me" : null);
+  const unread = useApi<any>(ready ? "/whatsapp/unread" : null);
+  const rem = useApi<any>(ready ? "/reminders/summary" : null);
+  const notifs = useApi<any[]>(ready && menu === "notif" ? "/notifications" : null);
+
+  useEffect(() => {
+    if (!token()) router.replace("/login");
+    else setReady(true);
+    setDark(localStorage.getItem("theme") === "dark");
+    setCollapsed(localStorage.getItem("stibe_sidebar_collapsed") === "1");
+    setSound(isSoundOn());
+  }, [router]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  }, [dark]);
+
+  useEffect(() => {
+    setMobileNav(false);
+    setMenu("");
+  }, [path]);
+
+  // Global micro-sound delegation for interactive UI controls
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!el) return;
+      if (el.closest(".crm-nav-link")) return playSound("tab");
+      if (el.closest(".btn, .bento-interactive")) return playSound("click");
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        playSound("toggle");
+        setCmd(true);
+      }
+      if (e.key === "Escape") {
+        setCmd(false);
+        setMobileNav(false);
+        setMenu("");
+      }
+    };
+    addEventListener("keydown", h);
+    return () => removeEventListener("keydown", h);
+  }, []);
+
+  useEffect(() => {
+    const s = q.trim();
+    if (!s) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const t = setTimeout(() => {
+      api("/search?q=" + encodeURIComponent(s))
+        .then((res) => {
+          setHits(Array.isArray(res) ? res : []);
+          setSelIdx(0);
+        })
+        .catch(() => setHits([]))
+        .finally(() => setSearching(false));
+    }, 150);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const pageHits = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    if (!s) return [];
+    const all: [string, string][] = [...NAV.map(([h, l]) => [h, l] as [string, string]), ...EXTRA_ROUTES];
+    return all.filter(([h, l]) => l.toLowerCase().includes(s) || h.toLowerCase().includes(s)).slice(0, 4);
+  }, [q]);
+
+  const combinedResults = useMemo(() => {
+    return [
+      ...hits.map((h) => ({ kind: "lead" as const, key: h.id, label: h.name || h.phone || "Lead", sub: h.phone || h.email || h.stage, href: "/leads?lead=" + h.id })),
+      ...pageHits.map(([h, l]) => ({ kind: "page" as const, key: h, label: `Go to ${l}`, sub: h, href: h })),
+    ];
+  }, [hits, pageHits]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let tabs = 0;
+    const sw = () => { if (document.hidden) tabs++; };
+    document.addEventListener("visibilitychange", sw);
+    let last = Date.now();
+    const act = () => (last = Date.now());
+    ["mousemove", "keydown", "click"].forEach((e) => addEventListener(e, act));
+    const beat = () => {
+      const idle = Date.now() - last;
+      api("/work/heartbeat", {
+        method: "POST",
+        body: {
+          state: brk ? "on_break" : document.hidden || idle > 600000 ? "away" : idle > 120000 ? "idle" : "active",
+          tab_switches: tabs,
+        },
+      }).catch(() => {});
+      tabs = 0;
+    };
+    beat();
+    const iv = setInterval(beat, 90000);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", sw);
+      ["mousemove", "keydown", "click"].forEach((e) => removeEventListener(e, act));
+    };
+  }, [ready, brk]);
+
+  useEffect(() => {
+    if (ready) api("/work/break").then((b) => setBrk(b.kind)).catch(() => {});
+  }, [ready]);
+
+  const setBreak = async (kind: string | null) => {
+    await api("/work/break", { method: "POST", body: { kind } });
+    setBrk(kind);
+    setMenu("");
+  };
+
+  const toggleSidebar = () => {
+    playSound("toggle");
+    const next = !collapsed;
+    setCollapsed(next);
+    localStorage.setItem("stibe_sidebar_collapsed", next ? "1" : "0");
+  };
+
+  const toggleSound = () => {
+    const next = !sound;
+    setSound(next);
+    setSoundOn(next);
+    if (next) playSound("toggle");
+  };
+
+  if (!ready) return null;
+  const u = me.data;
+  const iconBtn =
+    "relative grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted transition-all duration-150 hover:bg-subtle hover:text-foreground active:scale-95";
+  const initials = (u?.name || "?")
+    .split(" ")
+    .map((x: string) => x[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+  const logout = () => {
+    playSound("toggle");
+    localStorage.removeItem("stibe_token");
+    router.push("/login");
+  };
+
+  const renderNavLink = (h: string, l: string, IconComp: any, isCollapsed: boolean) => {
+    const on = path === h || path.startsWith(h + "/");
+    return (
+      <Link
+        key={h}
+        href={h}
+        prefetch={true}
+        title={l}
+        className={`crm-nav-link group flex items-center gap-3 rounded-2xl py-1.5 min-h-[44px] text-[13.5px] transition-colors ${
+          isCollapsed ? "justify-center px-0" : "px-2.5"
+        } ${on ? "is-active" : "font-medium text-muted hover:bg-subtle/70 hover:text-foreground"}`}
+      >
+        <span
+          className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-150 ${
+            on
+              ? "bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950"
+              : "text-muted group-hover:scale-105 group-hover:text-foreground"
+          }`}
+        >
+          <IconComp size={19} strokeWidth={1.85} />
+          {isCollapsed && h === "/reminders" && rem.data?.pending > 0 && (
+            <span className="absolute -right-1.5 -top-1 rounded-full bg-rose-600 px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white shadow-xs">
+              {rem.data.pending > 99 ? "99+" : rem.data.pending}
+            </span>
+          )}
+        </span>
+        {!isCollapsed && (
+          <span className="flex min-w-0 flex-1 items-center justify-between">
+            <span className="truncate">{l}</span>
+            {h === "/reminders" && rem.data?.pending > 0 && (
+              <span className="ml-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                {rem.data.pending > 99 ? "99+" : rem.data.pending}
+              </span>
+            )}
+          </span>
+        )}
+      </Link>
+    );
+  };
+
+  return (
+    <div className="flex h-[100dvh] max-h-[100dvh] overflow-hidden">
+      {/* Desktop fixed collapsible sidebar */}
+      <aside
+        className={`hidden h-full min-h-0 shrink-0 flex-col py-3 pl-3 pr-2 transition-[width] duration-200 ease-[var(--ease-out)] md:flex ${
+          collapsed ? "w-[84px]" : "w-[248px]"
+        }`}
+      >
+        <div className="bento flex h-full min-h-0 flex-col overflow-hidden">
+          <div
+            className={`flex shrink-0 items-center border-b border-border/70 px-3 py-3 ${
+              collapsed ? "justify-center" : "justify-between"
+            }`}
+          >
+            {collapsed ? (
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="group flex h-11 w-11 items-center justify-center rounded-full bg-subtle ring-1 ring-border transition-all hover:scale-105 hover:ring-brand/40 active:scale-95"
+              >
+                <img src="/icon.png" alt="Stibe" width={26} height={26} className="rounded-lg object-contain" />
+              </button>
+            ) : (
+              <>
+                <Link href="/overview" className="min-w-0 truncate transition-opacity hover:opacity-85">
+                  <Logo size={30} />
+                </Link>
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  aria-label="Close sidebar"
+                  title="Close sidebar"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-xl text-muted transition-all hover:bg-subtle hover:text-foreground active:scale-95"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+              </>
+            )}
+          </div>
+
+          {!collapsed && (
+            <p className="px-4 pt-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Menu</p>
+          )}
+
+          <nav aria-label="Workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
+            {NAV.map(([h, l, I]) => renderNavLink(h, l, I, collapsed))}
+          </nav>
+
+          <div className="shrink-0 space-y-1.5 border-t border-border/70 px-2.5 py-2.5">
+            {renderNavLink("/trash", "Trash", Trash2, collapsed)}
+            {!collapsed && <InstallAppButton appName="Stibe CRM" />}
+            <div className="flex justify-center pt-0.5">
+              <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[10px] font-semibold text-muted">
+                {collapsed ? "v0.1" : "Powered by Stibe v0.1"}
+              </span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile slide-over navigation drawer */}
+      {mobileNav && (
+        <div
+          className="fixed inset-0 z-50 flex bg-black/50 backdrop-blur-xs md:hidden"
+          onClick={() => setMobileNav(false)}
+        >
+          <aside
+            className="animate-drawer flex h-full w-72 max-w-[85vw] flex-col bg-card p-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between border-b border-border pb-3 pt-1">
+              <Link href="/overview" onClick={() => setMobileNav(false)}>
+                <Logo size={32} />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setMobileNav(false)}
+                aria-label="Close sidebar"
+                title="Close sidebar"
+                className="grid h-9 w-9 place-items-center rounded-xl bg-subtle text-foreground transition-colors hover:bg-border active:scale-95"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <nav aria-label="Mobile workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-1">
+              {NAV.map(([h, l, I]) => renderNavLink(h, l, I, false))}
+              {renderNavLink("/trash", "Trash", Trash2, false)}
+            </nav>
+            <div className="mt-2 space-y-2 border-t border-border pt-3">
+              <InstallAppButton appName="Stibe CRM" />
+              <div className="flex items-center justify-between px-1 pt-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand text-xs font-bold text-cream">
+                    {initials}
+                  </span>
+                  <div className="min-w-0 leading-tight">
+                    <p className="truncate text-sm font-bold">{u?.name}</p>
+                    <p className="truncate text-xs capitalize text-muted">{u?.role?.replace("_", " ")}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={logout}
+                  aria-label="Logout"
+                  className="grid h-9 w-9 place-items-center rounded-xl text-muted hover:bg-subtle hover:text-red-600"
+                >
+                  <LogOut size={17} />
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Fixed header + independently scrollable main workspace */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2.5 sm:p-3 md:pl-1">
+        <header className="bento relative mb-3 flex shrink-0 flex-wrap items-center gap-1.5 px-2.5 py-2 sm:px-3">
+          <button
+            type="button"
+            onClick={() => {
+              playSound("toggle");
+              setMobileNav(true);
+            }}
+            aria-label="Open menu"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-subtle text-foreground transition-colors hover:bg-border active:scale-95 md:hidden"
+          >
+            <Menu size={18} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound("toggle");
+              setCmd(true);
+            }}
+            className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-subtle px-3 text-xs text-muted transition-colors hover:border-brand/40 hover:text-foreground sm:h-10 sm:text-sm md:max-w-sm"
+          >
+            <Search size={15} className="shrink-0" />
+            <span className="truncate">Search leads…</span>
+            <kbd className="ml-auto hidden rounded-md border border-border bg-card px-1.5 text-[11px] sm:inline">⌘K</kbd>
+          </button>
+
+          <div className="md:hidden">
+            <InstallAppButton appName="Stibe CRM" compact />
+          </div>
+
+          {u?.plan === "premium" && (
+            <span className="chip hidden !bg-zinc-950 !text-white dark:!bg-white dark:!text-zinc-950 lg:inline-flex">
+              <Crown size={12} className="mr-1 text-amber-400" />
+              Premium
+            </span>
+          )}
+          {u?.trial_ends_at && (
+            <span className="chip hidden lg:inline-flex">
+              {Math.max(0, Math.ceil((+new Date(u.trial_ends_at) - Date.now()) / 864e5))}d left
+            </span>
+          )}
+
+          <div className="relative">
+            <button
+              className={iconBtn + (brk ? " !bg-brand !text-white live-pulse" : "")}
+              onClick={() => {
+                playSound("click");
+                setMenu(menu === "break" ? "" : "break");
+              }}
+              aria-label="Break"
+              title="Break status"
+            >
+              <Coffee size={17} />
+            </button>
+            {menu === "break" && (
+              <div className="bento animate-dropdown absolute left-0 top-11 z-30 w-52 p-2 text-sm">
+                {brk ? (
+                  <button
+                    onClick={() => setBreak(null)}
+                    className="w-full rounded-lg px-3 py-2 text-left font-semibold hover:bg-subtle"
+                  >
+                    End {brk} break
+                  </button>
+                ) : (
+                  <>
+                    <p className="px-3 py-1 text-xs text-muted">Start break</p>
+                    {([
+                      ["food", "Food", Utensils],
+                      ["break", "Break", Coffee],
+                      ["other", "Other", Pause],
+                    ] as const).map(([k, l, I]) => {
+                      const I2: any = I;
+                      return (
+                        <button
+                          key={k}
+                          onClick={() => setBreak(k)}
+                          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-subtle"
+                        >
+                          <I2 size={16} />
+                          {l}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button className="btn btn-ghost hidden sm:inline-flex" onClick={() => location.reload()}>
+            <RefreshCw size={14} />
+            Sync
+          </button>
+
+          <div className="ml-auto flex items-center gap-0.5">
+            <Link href="/promotions" className={`${iconBtn} hidden sm:grid`} aria-label="Promotions" title="Promotions">
+              <Megaphone size={17} />
+            </Link>
+            <Link href="/messages" className={iconBtn} aria-label="WhatsApp" title="WhatsApp">
+              <MessageCircle size={17} />
+              {unread.data?.messages > 0 && (
+                <span className="live-pulse absolute -right-0.5 -top-0.5 rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold text-white">
+                  {unread.data.messages}
+                </span>
+              )}
+            </Link>
+            <Link href="/settings" className={`${iconBtn} hidden sm:grid`} aria-label="Settings" title="Settings">
+              <Settings size={17} />
+            </Link>
+            <button
+              type="button"
+              className={iconBtn}
+              onClick={toggleSound}
+              aria-label="UI Sounds"
+              title={sound ? "Mute UI sounds" : "Enable UI sounds"}
+            >
+              {sound ? <Volume2 size={17} /> : <VolumeX size={17} />}
+            </button>
+            <button
+              type="button"
+              className={iconBtn}
+              onClick={() => {
+                playSound("toggle");
+                setDark(!dark);
+              }}
+              aria-label="Theme"
+              title="Toggle theme"
+            >
+              {dark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+            <div className="relative">
+              <button
+                className={iconBtn}
+                onClick={() => {
+                  playSound("click");
+                  setMenu(menu === "notif" ? "" : "notif");
+                }}
+                aria-label="Notifications"
+                title="Notifications"
+              >
+                <Bell size={17} />
+              </button>
+              {menu === "notif" && (
+                <div className="bento animate-dropdown absolute right-0 top-11 z-30 w-72 max-w-[90vw] sm:w-80">
+                  <p className="border-b border-border p-4 font-semibold">Notifications</p>
+                  {notifs.data?.length ? (
+                    notifs.data.map((n) => (
+                      <div key={n.id} className="border-b border-border p-3 text-sm last:border-0">
+                        <b>{n.title}</b>
+                        <p className="text-muted">{n.body}</p>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="p-8 text-center text-muted">No notifications</p>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="ml-2 hidden items-center gap-2 sm:flex">
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-brand text-xs font-bold text-cream">
+                {initials}
+              </span>
+              <div className="hidden leading-tight lg:block">
+                <p className="text-sm font-bold">{u?.name}</p>
+                <p className="text-xs capitalize text-muted">{u?.role?.replace("_", " ")}</p>
+              </div>
+            </div>
+            <button className={`${iconBtn} hidden sm:grid`} onClick={logout} aria-label="Logout" title="Logout">
+              <LogOut size={17} />
+            </button>
+          </div>
+        </header>
+
+        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-20 pr-0.5 md:pb-4">
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile bottom quick navigation bar */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-border bg-card/95 px-2 py-1.5 backdrop-blur-md md:hidden"
+      >
+        {[
+          ["/overview", "Home", House],
+          ["/leads", "Leads", Users],
+          ["/messages", "Chats", MessageSquare],
+          ["/pipeline", "Pipeline", Kanban],
+        ].map(([h, l, I]) => {
+          const on = path === h || path.startsWith((h as string) + "/");
+          const I2: any = I;
+          return (
+            <Link
+              key={h as string}
+              href={h as string}
+              onClick={() => playSound("tab")}
+              className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold transition-colors ${
+                on ? "text-brand" : "text-muted"
+              }`}
+            >
+              <I2 size={18} />
+              <span>{l as string}</span>
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => {
+            playSound("toggle");
+            setMobileNav(true);
+          }}
+          className="flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold text-muted"
+        >
+          <Menu size={18} />
+          <span>More</span>
+        </button>
+      </nav>
+
+      {/* Command search modal with keyboard navigation */}
+      {cmd && (
+        <div className="fixed inset-0 z-50 bg-black/40 p-4 pt-20 backdrop-blur-xs" onClick={() => setCmd(false)}>
+          <div className="bento animate-dialog mx-auto max-w-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-3 p-4 sm:p-5">
+              <Search className="text-muted" />
+              <input
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSelIdx((i) => Math.min(Math.max(0, combinedResults.length - 1), i + 1));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSelIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === "Enter" && combinedResults[selIdx]) {
+                    e.preventDefault();
+                    playSound("tab");
+                    setCmd(false);
+                    setQ("");
+                    router.push(combinedResults[selIdx].href);
+                  }
+                }}
+                placeholder="Search leads by name, email, phone, or jump to a page…"
+                className="w-full bg-transparent text-base outline-none sm:text-lg"
+              />
+              {q && (
+                <button
+                  type="button"
+                  onClick={() => setQ("")}
+                  className="text-xs text-muted hover:text-foreground"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {q.trim() && (
+              <div className="max-h-80 overflow-y-auto border-t border-border">
+                {searching && <p className="px-5 py-3 text-xs text-muted">Searching…</p>}
+                {!searching && !combinedResults.length && (
+                  <p className="px-5 py-6 text-center text-sm text-muted">No leads or pages matching &ldquo;{q}&rdquo;</p>
+                )}
+                {combinedResults.map((item, idx) => (
+                  <button
+                    key={item.kind + ":" + item.key}
+                    onMouseEnter={() => setSelIdx(idx)}
+                    onClick={() => {
+                      playSound("tab");
+                      setCmd(false);
+                      setQ("");
+                      router.push(item.href);
+                    }}
+                    className={`flex w-full items-center justify-between border-b border-border/50 px-5 py-2.5 text-left text-sm transition-colors last:border-0 ${
+                      selIdx === idx ? "bg-subtle font-semibold" : "hover:bg-subtle/60"
+                    }`}
+                  >
+                    <span className="truncate">{item.label}</span>
+                    <span className="ml-3 shrink-0 font-mono text-xs text-muted">{item.sub}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-4 border-t border-border px-5 py-3 text-xs text-muted sm:text-sm">
+              <span>↑↓ Navigate</span>
+              <span>↵ Open</span>
+              <span>Esc Close</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Enceladus />
+    </div>
+  );
+}

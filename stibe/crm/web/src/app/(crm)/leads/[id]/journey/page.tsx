@@ -1,0 +1,8 @@
+"use client";
+import { use } from "react"; import Link from "next/link"; import { useApi, fdate, dur } from "@/lib/api"; import { Card, Kpi, Loading } from "@/components/ui";
+export default function Journey({ params }: { params: Promise<{ id: string }> }) { const { id } = use(params); const { data: d } = useApi<any>(`/leads/${id}/journey`); if (!d) return <Loading />;
+  return (<><div className="mb-4 flex justify-between"><Link href="/leads" className="text-sm text-muted">← Back</Link><button className="btn btn-ghost" onClick={() => window.print()}>Print / Save PDF</button></div>
+    <h1 className="text-2xl font-bold">{d.lead.name}</h1><p className="mb-4 text-sm text-muted">{d.lead.phone} · assigned to {d.lead.assignee_name || "nobody"} · created {fdate(d.lead.created_at)} · age {d.ageDays}d</p>
+    <div className="mb-4 grid gap-3 sm:grid-cols-4"><Kpi label="Activities" value={d.feed.length} /><Kpi label="Calls" value={`${d.calls.connected}/${d.calls.total}`} /><Kpi label="Talk time" value={dur(d.calls.talk)} /><Kpi label="Stage" value={d.lead.stage} /></div>
+    <div className="grid gap-4 md:grid-cols-2"><Card title="Stage Journey">{d.stages.map((s: any, i: number) => <div key={i} className="border-b border-border py-2 text-sm"><b>{s.stage || "created"}</b> — {dur(s.ms / 1000)}<p className="text-xs text-muted">{fdate(s.from)} → {s.to ? fdate(s.to) : "now"}</p></div>)}</Card>
+      <Card title={`Full Activity Feed (${d.feed.length})`}>{d.feed.map((a: any) => <div key={a.id} className="border-b border-border py-2 text-sm"><b>{a.title || a.type}</b><p className="text-xs text-muted">{fdate(a.created_at)} · {a.user_name || "system"}</p></div>)}</Card></div></>); }

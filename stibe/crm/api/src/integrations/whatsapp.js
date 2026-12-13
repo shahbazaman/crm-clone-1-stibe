@@ -1,0 +1,9 @@
+import { one, getIntegration } from "../util.js"; import { decrypt } from "../crypto.js";
+export async function conn(tid) { const c = await one("SELECT * FROM whatsapp_connections WHERE tenant_id=$1 AND status='connected' ORDER BY created_at DESC LIMIT 1", [tid]);
+  if (!c) throw Object.assign(new Error("WhatsApp is not connected (Settings → Integrations → WhatsApp Connections)"), { status: 412 }); return { ...c, token: decrypt(c.access_token_enc).token }; }
+export async function sendText(tid, to, body) { const c = await conn(tid); return call(c, { messaging_product: "whatsapp", to: to.replace(/\D/g, ""), type: "text", text: { body } }); }
+export async function sendTemplate(tid, to, name, lang = "en", params = []) { const c = await conn(tid);
+  return call(c, { messaging_product: "whatsapp", to: to.replace(/\D/g, ""), type: "template", template: { name, language: { code: lang }, components: params.length ? [{ type: "body", parameters: params.map((t) => ({ type: "text", text: t })) }] : [] } }); }
+async function call(c, payload) { const r = await fetch(`https://graph.facebook.com/v21.0/${c.phone_number_id}/messages`, { method: "POST", headers: { Authorization: "Bearer " + c.token, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error?.message || "WhatsApp API error"), { status: 502, code: j.error?.code }); return j.messages?.[0]?.id; }
+export async function listTemplates(tid) { const c = await conn(tid); const r = await fetch(`https://graph.facebook.com/v21.0/${c.waba_id}/message_templates?limit=100`, { headers: { Authorization: "Bearer " + c.token } }); return (await r.json()).data || []; }

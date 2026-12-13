@@ -1,0 +1,5 @@
+"use client";
+import Link from "next/link"; import { useState } from "react"; import { PageHeader, Table } from "@/components/ui"; import { useApi, fdate } from "@/lib/api"; import NewTenant from "@/components/NewTenant";
+export default function P() { const { data, reload } = useApi<any[]>("/platform-tenants"); const [m, setM] = useState(false);
+  return (<><PageHeader title="Platform Tenants" sub="Tenants on dedicated hosting (VPS / customer cloud) — wizard: Create Tenant → Connect Meta → Integrations → Plan → Configure CRM → Create Admin" actions={<button className="btn btn-brand" onClick={() => setM(true)}>New Platform Tenant</button>} />
+    <Table cols={["Company", "Hosting", "CRM URL", "Plan", "Status", "Created"]} empty="No dedicated-hosting tenants yet." rows={(data || []).map((t) => [<Link key="l" className="font-semibold" href={"/tenants/" + t.id}>{t.company_name}</Link>, t.hosting, t.crm_url || "—", t.plan, t.status, fdate(t.created_at)])} /><NewTenant open={m} onClose={() => setM(false)} onDone={reload} hosting="vps" /></>); }

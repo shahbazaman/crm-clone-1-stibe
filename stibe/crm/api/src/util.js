@@ -1,0 +1,31 @@
+import { q, one, rows } from "./db.js";
+import { encrypt, decrypt } from "./crypto.js";
+import { invalidateTenantCache } from "./redis.js";
+export const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch((e) => { if (!e.status || e.status >= 500) console.error(e); res.status(e.status || 500).json({ error: e.message || "Server error" }); });
+export const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+export async function audit(req, action, entity, entityId, changed) {
+  await q("INSERT INTO audit_log(tenant_id,user_id,user_name,action,entity,entity_id,changed_fields,ip) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+    [req.user?.tid, req.user?.uid, req.user?.name, action, entity, entityId ? String(entityId) : null, changed ? JSON.stringify(changed) : null, req.ip]);
+}
+export async function logActivity(tid, leadId, uid, type, title, body, meta = {}) {
+  await q("INSERT INTO activities(tenant_id,lead_id,user_id,type,title,body,meta) VALUES($1,$2,$3,$4,$5,$6,$7)", [tid, leadId, uid, type, title, body, meta]);
+  if (leadId) await q("UPDATE leads SET last_activity_at=now() WHERE id=$1", [leadId]);
+  await invalidateTenantCache(tid);
+}
+export async function getIntegration(tid, provider) { const r = await one("SELECT config_enc FROM tenant_integrations WHERE tenant_id=$1 AND provider=$2", [tid, provider]); return r ? decrypt(r.config_enc) : {}; }
+export async function setIntegration(tid, provider, cfg) { await q("INSERT INTO tenant_integrations(tenant_id,provider,config_enc) VALUES($1,$2,$3) ON CONFLICT (tenant_id,provider) DO UPDATE SET config_enc=$3, updated_at=now()", [tid, provider, encrypt(cfg)]); }
+export async function platform(key) { const r = await one("SELECT value FROM platform_settings WHERE key=$1", [key]); return r ? (r.value.enc ? decrypt(r.value.enc) : r.value) : {}; }
+export async function getSetting(tid, key, dflt = {}) { const r = await one("SELECT value FROM tenant_settings WHERE tenant_id=$1 AND key=$2", [tid, key]); return r ? r.value : dflt; }
+export async function setSetting(tid, key, value) { await q("INSERT INTO tenant_settings(tenant_id,key,value) VALUES($1,$2,$3) ON CONFLICT (tenant_id,key) DO UPDATE SET value=$3, updated_at=now()", [tid, key, JSON.stringify(value)]); }
+export const mask = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /key|secret|token|password/i.test(k) && v ? "••••••" : v]));
+export function range(req) { // ?from=YYYY-MM-DD&to=YYYY-MM-DD (IST day bounds) or ?range=today|yesterday|7d|30d|90d|month|all
+  const { from, to, range: r } = req.query; const now = new Date(); const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (from && to) return [new Date(from + "T00:00:00+05:30"), new Date(new Date(to + "T00:00:00+05:30").getTime() + 864e5)];
+  const t = day(now), end = new Date(t.getTime() + 864e5);
+  const back = { today: 0, yesterday: 1, "7d": 6, "15d": 14, "30d": 29, "90d": 89 }[r];
+  if (r === "yesterday") return [new Date(t - 864e5), t]; if (r === "month") return [new Date(t.getFullYear(), t.getMonth(), 1), end];
+  if (r === "all") return [new Date(2000, 0, 1), end]; return [new Date(t - (back ?? 29) * 864e5), end];
+}
+export const toCsv = (cols, data) => [cols.join(","), ...data.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
+export const normPhone = (p) => (p || "").replace(/[^\d+]/g, "").replace(/^00/, "+");
+export { q, one, rows };

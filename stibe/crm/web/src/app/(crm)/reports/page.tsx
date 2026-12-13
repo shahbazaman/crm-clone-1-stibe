@@ -1,0 +1,203 @@
+"use client";
+import { Suspense, useState } from "react";
+import Link from "next/link";
+import { Download, Printer } from "lucide-react";
+import { PageHeader, Tabs, Card, Kpi, Table, RangeBar, rq, Empty, Loading } from "@/components/ui";
+import { useApi, dur, fdate, download } from "@/lib/api";
+import AudioPlayer from "@/components/AudioPlayer";
+
+const TABS = [
+  ["pulse", "Pulse"],
+  ["calls", "Calls"],
+  ["call-analysis", "Call Analysis"],
+  ["agent-analysis", "Agent Analysis"],
+  ["work-activity", "Work activity"],
+  ["team", "Team"],
+  ["audit", "Audit"],
+].map(([id, label]) => ({ id, label }));
+
+function R() {
+  const [t, setT] = useState("pulse");
+  const [range, setRange] = useState("30d");
+  const r = rq(range);
+
+  const pulse = useApi<any>(t === "pulse" ? "/reports/pulse?" + r : null);
+  const calls = useApi<any>(t === "calls" ? "/calls/summary?" + r : null);
+  const queue = useApi<any>(t === "call-analysis" ? "/calls/analysis/queue?" + r : null);
+  const aa = useApi<any[]>(t === "agent-analysis" ? "/reports/agent-analysis?" + r : null);
+  const wa = useApi<any>(t === "work-activity" ? "/reports/work-activity?" + r : null);
+  const team = useApi<any[]>(t === "team" ? "/reports/team?" + r : null);
+  const audit = useApi<any[]>(t === "audit" ? "/reports/audit?" + r : null);
+
+  return (
+    <div className="space-y-4 pb-4">
+      <PageHeader
+        title="Reports"
+        sub="Pulse, calls, AI analysis, team and audit"
+        actions={
+          <>
+            <button className="btn btn-ghost" onClick={() => download("/reports/pulse.csv?" + r, "pulse-report.csv")}>
+              <Download size={14} /> CSV
+            </button>
+            <button className="btn btn-ghost" onClick={() => window.print()}>
+              <Printer size={14} /> Print
+            </button>
+          </>
+        }
+      />
+      <Tabs tabs={TABS} value={t} onChange={setT} />
+      <RangeBar value={range} onChange={setRange} options={["today", "yesterday", "7d", "30d", "month", "90d", "all"]} />
+
+      {t === "pulse" &&
+        (pulse.data ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <Kpi dark idx={0} label="Won" value={pulse.data.leads.won} />
+              <Kpi idx={1} label="Lost" value={pulse.data.leads.lost} />
+              <Kpi idx={2} label="Active" value={pulse.data.leads.active} />
+              <Kpi idx={3} label="Call Pulse" value={pulse.data.calls.total} hint={`${pulse.data.calls.connected} connected · ${dur(pulse.data.calls.talk)}`} />
+              <Kpi idx={4} label="WhatsApp Pulse" value={pulse.data.whatsapp.received} hint={`${pulse.data.whatsapp.sent} sent`} />
+              <Kpi idx={5} label="Avg Close Time" value={pulse.data.avgCloseDays ? pulse.data.avgCloseDays + "d" : "—"} hint={`${pulse.data.overdue} overdue tasks`} />
+            </div>
+
+            <Card idx={2} title={`⚠ At-Risk Leads (${pulse.data.atRisk.length}) — Silent 3+ days`}>
+              <Table
+                cols={["Lead", "Phone", "Stage", "Owner", "Silent"]}
+                empty="No at-risk leads."
+                rows={pulse.data.atRisk.map((l: any) => [
+                  <Link key="n" href={`/leads?lead=${l.id}`} className="font-semibold text-brand hover:underline">
+                    {l.name || l.phone}
+                  </Link>,
+                  <span key="p" className="font-mono text-xs">{l.phone || "—"}</span>,
+                  <span key="s" className="chip">{l.stage}</span>,
+                  l.owner || "Unassigned",
+                  <span key="d" className="font-mono font-semibold text-amber-700 dark:text-amber-300">{l.silent_days}d</span>,
+                ])}
+              />
+            </Card>
+          </div>
+        ) : (
+          <Loading />
+        ))}
+
+      {t === "calls" &&
+        (calls.data ? (
+          calls.data.total ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Kpi dark label="Total calls" value={calls.data.total} />
+                <Kpi label="Connected" value={`${calls.data.connected} (${calls.data.connectRate}%)`} />
+                <Kpi label="Missed / no answer" value={calls.data.missed} />
+                <Kpi label="Talk time" value={dur(calls.data.talk)} />
+              </div>
+              <Card title="Domestic / GCC / International Summary">
+                <Table
+                  cols={["Region", "Calls", "Connected", "Talk time"]}
+                  rows={(calls.data.geo || []).map((g: any) => [g.g, g.total, g.connected, dur(g.talk)])}
+                />
+              </Card>
+              <Card title="By Agent">
+                <Table
+                  cols={["Agent", "Calls", "Connected", "Talk time"]}
+                  rows={(calls.data.agents || []).map((a: any) => [a.name, a.total, a.connected, dur(a.talk)])}
+                />
+              </Card>
+            </div>
+          ) : (
+            <Card>
+              <Empty text="No calls in this period." cta="Connect Exotel in Settings → Exotel" />
+            </Card>
+          )
+        ) : (
+          <Loading />
+        ))}
+
+      {t === "call-analysis" &&
+        (queue.data ? (
+          <div className="space-y-3">
+            <p className="text-sm text-muted">
+              {queue.data.completed} analysed · {queue.data.queued} queued
+            </p>
+            <Table
+              cols={["Time", "Lead", "Agent", "Method", "Duration", "Status", "Transcript", "Recording"]}
+              empty="No recorded or transcribed calls in this period."
+              rows={queue.data.data.map((c: any) => [
+                fdate(c.started_at),
+                c.lead_name || c.phone,
+                c.agent_name || "—",
+                <span key="m" className="chip text-[11px]">{c.call_method === "android_sim" ? "Android SIM" : c.call_method === "webrtc" ? "WebRTC" : "Exotel"}</span>,
+                dur(c.duration_sec),
+                c.status === "done" ? `Score ${c.analysis?.score ?? "—"}` : c.status,
+                <span key="tr" className="block max-w-52 truncate text-xs text-muted">{c.translated_text || c.transcript || "—"}</span>,
+                <AudioPlayer key="a" id={c.id} />,
+              ])}
+            />
+          </div>
+        ) : (
+          <Loading />
+        ))}
+
+      {t === "agent-analysis" && (
+        <Table
+          cols={["Agent", "Score", "Calls analysed", "Avg conversion %", "Positive %"]}
+          empty="No agents."
+          rows={(aa.data || []).map((a) => [a.full_name, a.score ?? "—", a.analyzed, a.avg_conversion ?? "—", a.positive_pct ?? "—"])}
+        />
+      )}
+
+      {t === "work-activity" &&
+        wa.data && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <Kpi dark label="Online now" value={wa.data.online.length} hint={wa.data.online.map((o: any) => o.full_name).join(", ")} />
+              <Kpi label="Active" value={dur(wa.data.totals.active)} />
+              <Kpi label="Idle / Away" value={`${dur(wa.data.totals.idle)} / ${dur(wa.data.totals.away)}`} />
+              <Kpi label="Tab switches" value={wa.data.totals.tabs} />
+            </div>
+            <Table
+              cols={["Day", "Member", "Active", "Idle", "Away", "Tab switches"]}
+              empty="No work-activity data yet."
+              rows={wa.data.daily.map((d: any) => [
+                new Date(d.day).toLocaleDateString("en-IN"),
+                d.full_name,
+                dur(d.active_sec),
+                dur(d.idle_sec),
+                dur(d.away_sec),
+                d.tab_switches,
+              ])}
+            />
+          </div>
+        )}
+
+      {t === "team" && (
+        <Table
+          cols={["Member", "Leads", "Won", "Calls", "Connected", "Talk", "WA sent", "Tasks done", "Overdue"]}
+          empty="No data."
+          rows={(team.data || []).map((u) => [u.full_name, u.leads, u.won, u.calls, u.connected, dur(u.talk_sec), u.wa_sent, u.tasks_done, u.overdue])}
+        />
+      )}
+
+      {t === "audit" && (
+        <Table
+          cols={["When", "User", "Action", "Entity", "Details"]}
+          empty="No audit entries."
+          rows={(audit.data || []).map((a) => [
+            fdate(a.created_at),
+            a.user_name || "system",
+            a.action,
+            a.entity || "—",
+            a.changed_fields ? JSON.stringify(a.changed_fields).slice(0, 60) : "—",
+          ])}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function P() {
+  return (
+    <Suspense>
+      <R />
+    </Suspense>
+  );
+}

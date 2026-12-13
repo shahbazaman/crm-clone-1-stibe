@@ -1,0 +1,13 @@
+import pg from "pg";
+const g = globalThis as any;
+export const pool: pg.Pool =
+  g.__pool ||
+  (g.__pool = new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: Number(process.env.PG_POOL_MAX || 12),
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+  }));
+export const q = (t: string, p: any[] = []) => pool.query(t, p);
+export const one = async (t: string, p?: any[]) => (await q(t, p)).rows[0] || null;
+export const rows = async (t: string, p?: any[]) => (await q(t, p)).rows;

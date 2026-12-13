@@ -1,0 +1,17 @@
+# Production reverse proxy with automatic Let's Encrypt HTTPS
+# Set CRM_DOMAIN, API_DOMAIN, and ADMIN_DOMAIN in your VPS .env or replace inline.
+
+{$CRM_DOMAIN:crm.yourdomain.com} {
+  encode zstd gzip
+  reverse_proxy web:3000
+}
+
+{$API_DOMAIN:api.yourdomain.com} {
+  encode zstd gzip
+  reverse_proxy api:4000
+}
+
+{$ADMIN_DOMAIN:admin.yourdomain.com} {
+  encode zstd gzip
+  reverse_proxy admin:3100
+}

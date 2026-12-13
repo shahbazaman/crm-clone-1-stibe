@@ -1,0 +1,14 @@
+{
+  "name": "Stibe CRM",
+  "short_name": "Stibe CRM",
+  "description": "Multi-tenant sales & admissions CRM workspace",
+  "start_url": "/overview",
+  "display": "standalone",
+  "background_color": "#f4f4f6",
+  "theme_color": "#7B392D",
+  "orientation": "any",
+  "icons": [
+    { "src": "/icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

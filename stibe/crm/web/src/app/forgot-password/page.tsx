@@ -1,0 +1,5 @@
+"use client";
+import Link from "next/link"; import { useState } from "react"; import Logo from "@/components/Logo"; import { api } from "@/lib/api";
+export default function F() { const [e, setE] = useState(""); const [done, setDone] = useState(false);
+  return (<div className="grid min-h-screen place-items-center p-6"><form onSubmit={async (x) => { x.preventDefault(); await api("/auth/forgot", { method: "POST", body: { email: e } }).catch(() => {}); setDone(true); }} className="bento w-full max-w-sm p-8"><Logo /><h1 className="mt-6 text-xl font-bold">Reset password</h1>
+    {done ? <p className="mt-3 text-sm text-muted">If that email has an account, a reset link is on its way.</p> : <><p className="mb-4 text-sm text-muted">We'll email you a reset link.</p><input className="input mb-4" type="email" required placeholder="Email" value={e} onChange={(x) => setE(x.target.value)} /><button className="btn btn-brand w-full justify-center">Send reset link</button></>}<Link href="/login" className="mt-4 block text-center text-xs text-muted">← Back to login</Link></form></div>); }

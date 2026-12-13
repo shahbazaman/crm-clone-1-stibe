@@ -1,0 +1,42 @@
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js";
+const r = Router();
+async function upsertLead(tid, { name, phone, email, source, extra = {} }) { phone = normPhone(phone); let l = phone && await one("SELECT * FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL ORDER BY created_at LIMIT 1", [tid, phone]);
+  if (l) return { lead: l, created: false };
+  l = await one("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,ad_set,form_name,custom_fields,external_id,last_activity_at,stage) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),COALESCE((SELECT slug FROM pipeline_stages WHERE tenant_id=$1 AND is_default LIMIT 1),'new_inquiry')) ON CONFLICT DO NOTHING RETURNING *", [tid, name || phone, phone, email, source, extra.campaign, extra.ad_set, extra.form_name, extra.custom_fields || {}, extra.external_id || null]);
+  if (l) await logActivity(tid, l.id, null, "lead_created", "Lead created via " + source); return { lead: l, created: true }; }
+// ---- WhatsApp Cloud API ----
+r.get("/whatsapp", wrap(async (req, res) => { const ok = await one("SELECT 1 FROM whatsapp_connections WHERE verify_token=$1", [req.query["hub.verify_token"]]); ok && req.query["hub.mode"] === "subscribe" ? res.send(req.query["hub.challenge"]) : res.sendStatus(403); }));
+r.post("/whatsapp", wrap(async (req, res) => {
+  if (process.env.META_APP_SECRET) { const sig = (req.headers["x-hub-signature-256"] || "").replace("sha256=", ""); const exp = crypto.createHmac("sha256", process.env.META_APP_SECRET).update(req.rawBody || "").digest("hex"); if (sig.length !== exp.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(exp))) return res.sendStatus(401); }
+  res.sendStatus(200);
+  for (const e of req.body.entry || []) for (const c of e.changes || []) { const v = c.value || {}; const pid = v.metadata?.phone_number_id; const conn = await one("SELECT tenant_id FROM whatsapp_connections WHERE phone_number_id=$1", [pid]); if (!conn) continue; const tid = conn.tenant_id;
+    for (const s of v.statuses || []) { await q("UPDATE whatsapp_messages SET status=$1 WHERE wa_message_id=$2", [s.status, s.id]); await q("UPDATE whatsapp_campaign_recipients SET status=$1, error_code=$3, error_text=$4, updated_at=now() WHERE wa_message_id=$2", [s.status, s.id, s.errors?.[0]?.code ? String(s.errors[0].code) : null, s.errors?.[0]?.title || null]); }
+    for (const m of v.messages || []) { const from = "+" + m.from; const body = m.text?.body || m.button?.text || m.interactive?.button_reply?.title || `[${m.type}]`; const name = v.contacts?.[0]?.profile?.name;
+      const { lead, created } = await upsertLead(tid, { name, phone: from, source: "whatsapp" }); await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,media_type) VALUES($1,$2,$3,'in',$4,$5,$6)", [tid, lead?.id, from, body, m.id, m.type === "text" ? null : m.type]);
+      if (lead) await logActivity(tid, lead.id, null, "whatsapp", "WhatsApp received", body);
+      const ar = await getSetting(tid, "wa_autoreply", {}); const paused = await one("SELECT 1 FROM wa_chat_pause WHERE tenant_id=$1 AND wa_number=$2 AND paused_until>now()", [tid, from]);
+      if (ar.enabled && !paused && (created || ar.always)) { try { const text = ar.ai ? await ai(tid, [{ role: "system", content: "Reply briefly and helpfully on behalf of the business. Business instructions: " + (ar.message || "") }, { role: "user", content: body }], { max: 250 }) : ar.message; if (text) { const id = await sendText(tid, from, text); await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,is_read) VALUES($1,$2,$3,'out',$4,$5,true)", [tid, lead?.id, from, text, id]); } } catch (err) { console.error("autoreply", err.message); } } } }
+}));
+// ---- Exotel call status callback (per tenant) ----
+r.all("/exotel/:tid", wrap(async (req, res) => { const b = { ...req.query, ...req.body }; const tid = req.params.tid; if (!(await one("SELECT 1 FROM tenants WHERE id=$1", [tid]))) return res.sendStatus(404);
+  const dir = /incoming|inbound/i.test(b.Direction || "") ? "inbound" : "outbound"; const lead_no = dir === "inbound" ? b.From : b.To; const agent_no = dir === "inbound" ? b.To : b.From;
+  let lead = null; if (lead_no) lead = (await upsertLead(tid, { phone: lead_no, source: dir === "inbound" ? "inbound_call" : "manual" })).lead; const agent = await one("SELECT id FROM users WHERE tenant_id=$1 AND regexp_replace(phone,'\\D','','g') LIKE '%'||right(regexp_replace($2,'\\D','','g'),10)", [tid, agent_no || ""]);
+  const outcome = mapOutcome(b.Status || b.CallStatus || b.DialCallStatus); const dur = Number(b.ConversationDuration || b.DialCallDuration || b.Duration || 0);
+  await q(`INSERT INTO exotel_call_logs(tenant_id,call_sid,lead_id,agent_id,direction,from_number,to_number,outcome,duration_sec,recording_url,country_group,raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+    ON CONFLICT (tenant_id,call_sid) WHERE call_sid IS NOT NULL DO UPDATE SET outcome=EXCLUDED.outcome, duration_sec=EXCLUDED.duration_sec, recording_url=COALESCE(EXCLUDED.recording_url,exotel_call_logs.recording_url), lead_id=COALESCE(exotel_call_logs.lead_id,EXCLUDED.lead_id), raw=EXCLUDED.raw`,
+    [tid, b.CallSid, lead?.id, agent?.id, dir, b.From, b.To, outcome, dur, b.RecordingUrl || null, countryGroup(lead_no || ""), b]);
+  if (lead) { await logActivity(tid, lead.id, agent?.id, "call", `${dir === "inbound" ? "Incoming" : "Outgoing"} call — ${outcome}`, null, { duration: dur });
+    if (outcome !== "connected" && dir === "inbound") await q("UPDATE leads SET stage='missed_call' WHERE id=$1 AND stage='new_inquiry'", [lead.id]); }
+  res.sendStatus(200); }));
+// ---- Meta lead ads (leadgen) ----
+r.get("/meta", (req, res) => (req.query["hub.verify_token"] && req.query["hub.verify_token"] === process.env.META_VERIFY_TOKEN ? res.send(req.query["hub.challenge"]) : res.sendStatus(403)));
+r.post("/meta", wrap(async (req, res) => { res.sendStatus(200);
+  for (const e of req.body.entry || []) for (const c of e.changes || []) { if (c.field !== "leadgen") continue; const { leadgen_id, page_id, form_id, ad_id } = c.value; const pg = await one("SELECT tenant_id,page_token_enc FROM page_connections WHERE page_id=$1 AND is_active", [page_id]); if (!pg) continue;
+    const j = await (await fetch(`https://graph.facebook.com/v21.0/${leadgen_id}?access_token=${decrypt(pg.page_token_enc).token}`)).json(); if (j.error) { console.error("meta lead", j.error.message); continue; }
+    const f = Object.fromEntries((j.field_data || []).map((x) => [x.name, x.values?.[0]])); const known = ["full_name", "phone_number", "email", "name", "phone"]; const custom = Object.fromEntries(Object.entries(f).filter(([k]) => !known.includes(k)));
+    await upsertLead(pg.tenant_id, { name: f.full_name || f.name, phone: f.phone_number || f.phone, email: f.email, source: "facebook", extra: { external_id: leadgen_id, form_name: form_id, custom_fields: custom, campaign: j.campaign_name, ad_set: j.adset_name } }); } }));
+// ---- Public web form ----
+export const publicForms = Router();
+publicForms.post("/forms/:key", wrap(async (req, res) => { const f = await one("SELECT * FROM web_forms WHERE public_key=$1 AND active", [req.params.key]); if (!f) return res.sendStatus(404); const m = { name: "name", phone: "phone", email: "email", ...f.field_map }; const b = req.body || {};
+  const { lead } = await upsertLead(f.tenant_id, { name: b[m.name], phone: b[m.phone], email: b[m.email], source: "web_form", extra: { form_name: f.name, custom_fields: b } }); await q("INSERT INTO web_form_submissions(form_id,tenant_id,payload,lead_id) VALUES($1,$2,$3,$4)", [f.id, f.tenant_id, b, lead?.id]); res.json({ ok: true }); }));
+export default r;

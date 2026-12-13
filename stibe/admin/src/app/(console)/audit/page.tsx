@@ -1,0 +1,3 @@
+"use client";
+import { useState } from "react"; import { PageHeader, Table } from "@/components/ui"; import { useApi, fdate } from "@/lib/api";
+export default function A() { const [q, setQ] = useState(""); const { data } = useApi<any[]>("/audit?q=" + encodeURIComponent(q)); return (<><PageHeader title="Audit Log" sub="Tenant Created, Status Changed, Features Updated, Invoice Paid, Impersonation…" actions={<input className="input !w-56" placeholder="Filter…" value={q} onChange={(e) => setQ(e.target.value)} />} /><Table cols={["When", "Tenant", "User", "Action", "Entity"]} empty="No audit entries." rows={(data || []).map((a) => [fdate(a.created_at), a.company_name || "—", a.user_name || "—", a.action, a.entity || "—"])} /></>); }

@@ -1,0 +1,68 @@
+import crypto from "crypto";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+const cfg = () => ({
+  endpoint: process.env.R2_ENDPOINT || "",
+  accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
+  secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
+  bucket: process.env.R2_BUCKET || "stibe-recordings",
+  region: process.env.R2_REGION || "auto",
+  publicUrl: (process.env.R2_PUBLIC_URL || "").replace(/\/$/, ""),
+});
+
+let s3 = null;
+
+export function isR2Configured() {
+  const c = cfg();
+  return Boolean(c.endpoint && c.accessKeyId && c.secretAccessKey && c.bucket);
+}
+
+export function getS3Client() {
+  const c = cfg();
+  if (!isR2Configured()) return null;
+  if (!s3) {
+    s3 = new S3Client({
+      region: c.region,
+      endpoint: c.endpoint,
+      credentials: {
+        accessKeyId: c.accessKeyId,
+        secretAccessKey: c.secretAccessKey,
+      },
+    });
+  }
+  return s3;
+}
+
+export function buildRecordingKey(tenantId, filename = "call.m4a") {
+  const safeExt = String(filename).replace(/[^a-zA-Z0-9._-]/g, "_").slice(-32) || "call.m4a";
+  const datePart = new Date().toISOString().slice(0, 10);
+  return `tenants/${tenantId}/calls/${datePart}/${crypto.randomUUID()}-${safeExt}`;
+}
+
+export async function createUploadPresignedUrl({ tenantId, filename, contentType = "audio/mp4", expiresIn = 900 }) {
+  const client = getS3Client();
+  const c = cfg();
+  if (!client) return null;
+  const recording_key = buildRecordingKey(tenantId, filename);
+  const cmd = new PutObjectCommand({
+    Bucket: c.bucket,
+    Key: recording_key,
+    ContentType: contentType,
+  });
+  const upload_url = await getSignedUrl(client, cmd, { expiresIn });
+  const recording_url = c.publicUrl ? `${c.publicUrl}/${recording_key}` : null;
+  return { recording_key, upload_url, recording_url, expires_in: expiresIn, content_type: contentType };
+}
+
+export async function getR2ObjectStream(recordingKey) {
+  const client = getS3Client();
+  const c = cfg();
+  if (!client || !recordingKey) return null;
+  const out = await client.send(new GetObjectCommand({ Bucket: c.bucket, Key: recordingKey }));
+  return {
+    stream: out.Body,
+    contentType: out.ContentType || "audio/mpeg",
+    contentLength: out.ContentLength,
+  };
+}

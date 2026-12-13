@@ -1,0 +1,900 @@
+"use client";
+import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { ChevronDown, ChevronRight, GripVertical, Plus, Search, Trash2, CheckCircle2, RefreshCw } from "lucide-react";
+import { PageHeader, Card, Field, ErrorBox, Table, Loading, Kpi } from "@/components/ui";
+import { useApi, api, fdate } from "@/lib/api";
+import { playSound } from "@/lib/sound";
+
+const GROUPS: Record<string, string[]> = {
+  Workspace: ["General", "Work activity"],
+  "Leads & Pipeline": ["Pipeline Stages", "Lead Columns", "Lead Sources", "Tags"],
+  Marketing: ["Campaign Categories", "Region Rules"],
+  WhatsApp: ["WhatsApp Connections", "Auto-Reply & AI"],
+  Integrations: ["Facebook / Meta", "Meta CAPI", "Exotel", "Browser WebRTC", "Android Call Sync", "AI keys", "Web Forms", "Google Sheets"],
+  "Team & Access": ["Team Members"],
+  System: ["Activity Log"],
+};
+
+const STAGE_SUBTITLES: Record<string, string> = {
+  "Pipeline Stages": "Kanban columns & stage groups",
+  "Facebook / Meta": "Lead sync & ad accounts",
+  "WhatsApp Connections": "Connected business numbers & webhook",
+  "Auto-Reply & AI": "Greeting messages & AI agent behavior",
+  "Browser WebRTC": "Headset & mic calling inside Chrome via SIP/WSS or Exotel/Twilio Voice",
+  "Android Call Sync": "Internal SIM call ingestion, Cloudflare R2 audio uploads & AI transcript hook",
+};
+
+const STAGE_PRESET_COLORS = [
+  "#3b82f6",
+  "#8b5cf6",
+  "#f59e0b",
+  "#06b6d4",
+  "#10b981",
+  "#ef4444",
+  "#6b7280",
+];
+
+const STAGE_SUGGESTIONS = [
+  { label: "Warm Lead", color: "#f59e0b" },
+  { label: "Fee Quote Sent", color: "#8b5cf6" },
+  { label: "Parent Callback", color: "#06b6d4" },
+  { label: "Enrolled", color: "#10b981" },
+];
+
+function Save({ onSave, label = "Save" }: { onSave: () => Promise<any>; label?: string }) {
+  const [m, setM] = useState("");
+  return (
+    <div className="mt-3 flex items-center gap-3">
+      <button
+        type="button"
+        className="btn btn-brand"
+        onClick={async () => {
+          try {
+            await onSave();
+            playSound("save");
+            setM("Saved ✓");
+          } catch (e: any) {
+            setM("⚠ " + e.message);
+          }
+        }}
+      >
+        {label}
+      </button>
+      {m && <span className="text-sm text-muted">{m}</span>}
+    </div>
+  );
+}
+
+function Integration({ provider, fields, note }: { provider: string; fields: [string, string][]; note?: string }) {
+  const { data } = useApi<any>("/settings/integrations/" + provider);
+  const [f, setF] = useState<any>({});
+  useEffect(() => {
+    if (data) setF(data);
+  }, [data]);
+  if (!data) return <Loading />;
+  return (
+    <>
+      {note && <p className="mb-3 text-sm text-muted">{note}</p>}
+      {fields.map(([k, l]) => (
+        <Field key={k} label={l}>
+          <input className="input" value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+        </Field>
+      ))}
+      <Save onSave={() => api("/settings/integrations/" + provider, { method: "PUT", body: f })} />
+    </>
+  );
+}
+
+function Stages() {
+  const { data, reload } = useApi<any[]>("/settings/stages");
+  const [s, setS] = useState<any[]>([]);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (data) setS(data);
+  }, [data]);
+
+  const up = (i: number, k: string, v: any) =>
+    setS((prev) => prev.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+
+  const setGroup = (i: number, group: "open" | "won" | "lost") =>
+    setS((prev) =>
+      prev.map((x, j) =>
+        j === i
+          ? {
+              ...x,
+              is_won: group === "won",
+              is_lost: group === "lost",
+            }
+          : x
+      )
+    );
+
+  const moveRow = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= s.length || to >= s.length) return;
+    const next = [...s];
+    const [picked] = next.splice(from, 1);
+    next.splice(to, 0, picked);
+    setS(next);
+    playSound("toggle");
+  };
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted">
+        Configure kanban columns and stage groups. Drag rows to reorder, then save. Click &apos;Add Stage&apos; for name and color suggestions.
+      </p>
+
+      <div className="space-y-2">
+        {s.map((x, i) => {
+          const groupValue = x.is_won ? "won" : x.is_lost ? "lost" : "open";
+          const isOver = overIdx === i && dragIdx !== i;
+          return (
+            <div
+              key={x.slug || `new-${i}`}
+              draggable
+              onDragStart={() => setDragIdx(i)}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (overIdx !== i) setOverIdx(i);
+              }}
+              onDragLeave={() => setOverIdx((cur) => (cur === i ? null : cur))}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragIdx !== null) moveRow(dragIdx, i);
+                setDragIdx(null);
+                setOverIdx(null);
+              }}
+              onDragEnd={() => {
+                setDragIdx(null);
+                setOverIdx(null);
+              }}
+              className={`flex flex-wrap items-center gap-2.5 rounded-xl border bg-card px-3 py-2 transition ${
+                isOver
+                  ? "border-blue-500 ring-2 ring-blue-500/25"
+                  : dragIdx === i
+                  ? "opacity-50 border-border"
+                  : "border-border hover:border-foreground/20"
+              }`}
+            >
+              <span
+                className="cursor-grab text-muted hover:text-foreground active:cursor-grabbing"
+                title="Drag row to reorder"
+              >
+                <GripVertical size={15} />
+              </span>
+
+              <input
+                className="input h-8 min-w-44 flex-1 text-xs font-medium"
+                value={x.label || ""}
+                placeholder="Stage name"
+                onChange={(e) => up(i, "label", e.target.value)}
+              />
+
+              <select
+                aria-label="Stage group"
+                value={groupValue}
+                onChange={(e) => setGroup(i, e.target.value as "open" | "won" | "lost")}
+                className="input h-8 w-24 text-xs font-medium"
+              >
+                <option value="open">Open</option>
+                <option value="won">Won</option>
+                <option value="lost">Lost</option>
+              </select>
+
+              <label
+                className="relative h-7 w-7 shrink-0 cursor-pointer rounded-lg border border-border shadow-2xs"
+                style={{ backgroundColor: x.color || "#71717a" }}
+                title="Pick custom color"
+              >
+                <input
+                  type="color"
+                  className="sr-only"
+                  value={x.color || "#71717a"}
+                  onChange={(e) => up(i, "color", e.target.value)}
+                />
+              </label>
+
+              <div className="flex items-center gap-1">
+                {STAGE_PRESET_COLORS.map((hex) => {
+                  const selected = String(x.color || "").toLowerCase() === hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => {
+                        playSound("click");
+                        up(i, "color", hex);
+                      }}
+                      className={`h-4 w-4 cursor-pointer rounded-full transition ${
+                        selected ? "ring-2 ring-foreground ring-offset-1 ring-offset-card scale-110" : "hover:scale-110"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      aria-label={`Color ${hex}`}
+                    />
+                  );
+                })}
+              </div>
+
+              <span className="w-16 font-mono text-[11px] text-muted">{x.color || "#71717a"}</span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playSound("delete");
+                  setS(s.filter((_, j) => j !== i));
+                }}
+                className="ml-auto cursor-pointer rounded-lg p-1.5 text-muted transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30"
+                title="Remove stage"
+                aria-label="Remove stage"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 pt-1">
+        <button
+          type="button"
+          className="btn btn-ghost cursor-pointer text-xs"
+          onClick={() => {
+            playSound("click");
+            const sug = STAGE_SUGGESTIONS[s.length % STAGE_SUGGESTIONS.length];
+            setS([...s, { label: sug.label, color: sug.color, is_won: false, is_lost: false }]);
+          }}
+        >
+          <Plus size={14} />
+          <span>Add Stage</span>
+        </button>
+
+        <div className="[&>div]:mt-0">
+          <Save
+            onSave={async () => {
+              await api("/settings/stages", { method: "PUT", body: { stages: s } });
+              reload();
+            }}
+            label="Save Pipeline"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function List({ path, cols, fields }: { path: string; cols: string[]; fields: [string, string][] }) {
+  const { data, reload } = useApi<any[]>("/settings/" + path);
+  const [f, setF] = useState<any>({});
+  const [err, setErr] = useState("");
+  return (
+    <>
+      <ErrorBox msg={err} />
+      <div className="mb-3 flex flex-wrap gap-2">
+        {fields.map(([k, p]) => (
+          <input
+            key={k}
+            className="input w-full sm:max-w-48"
+            placeholder={p}
+            value={f[k] || ""}
+            onChange={(e) => setF({ ...f, [k]: e.target.value })}
+          />
+        ))}
+        <button
+          className="btn btn-brand"
+          onClick={async () => {
+            try {
+              await api("/settings/" + path, { method: "POST", body: f });
+              playSound("save");
+              setF({});
+              reload();
+            } catch (e: any) {
+              setErr(e.message);
+            }
+          }}
+        >
+          Add
+        </button>
+      </div>
+      <Table
+        cols={[...cols, ""]}
+        empty="None yet."
+        rows={(data || []).map((d) => [
+          ...cols.map((c) => d[c.toLowerCase()] ?? "—"),
+          <button
+            key="d"
+            className="text-xs text-red-600"
+            onClick={() => api(`/settings/${path}/${d.id}`, { method: "DELETE" }).then(reload)}
+          >
+            Delete
+          </button>,
+        ])}
+      />
+    </>
+  );
+}
+
+function Meta() {
+  const { data, reload } = useApi<any>("/settings/meta");
+  const [tok, setTok] = useState("");
+  const [m, setM] = useState("");
+  if (!data) return <Loading />;
+
+  const activePage = (data.pages || []).find((p: any) => p.is_active);
+  const activeAcct = (data.accounts || []).find((a: any) => a.is_active);
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-border bg-subtle/40 p-4">
+        <div className="text-sm font-bold text-foreground">Meta Business Manager</div>
+        <div className="mt-2 flex items-center gap-2 text-xs text-muted">
+          <CheckCircle2 size={15} className={data.connection ? "text-emerald-600" : "text-muted"} />
+          {data.connection ? (
+            <span>
+              Connected as <b className="text-foreground">{data.connection.user_name}</b>
+              {activeAcct ? ` · Ad Account: ${activeAcct.ad_account_id}` : ""}
+            </span>
+          ) : (
+            <span>Not connected yet — connect with your Meta System User / Graph token below.</span>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Kpi label="Connected Pages" value={(data.pages || []).length} />
+        <Kpi label="Ad Accounts" value={(data.accounts || []).length} />
+        <Kpi label="Active Page" value={activePage ? "Active" : "None"} />
+        <Kpi label="Webhook Status" value={data.connection ? "Ready" : "Pending"} />
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-4">
+        <div className="mb-1 text-sm font-bold text-foreground">Lead Sync & Connection</div>
+        <p className="mb-3 text-xs text-muted">
+          Paste a Meta access token with <code>leads_retrieval, pages_show_list, pages_manage_metadata, ads_read, ads_management</code>. Leads arrive via <code>/api/webhooks/meta</code>.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input
+            className="input flex-1 min-w-56"
+            type="password"
+            placeholder="Meta Access Token"
+            value={tok}
+            onChange={(e) => setTok(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-brand"
+            onClick={async () => {
+              try {
+                const r = await api("/settings/meta/connect", { method: "POST", body: { token: tok } });
+                playSound("save");
+                setM(`Connected ${r.user}: ${r.pages} pages, ${r.adAccounts} ad accounts`);
+                setTok("");
+                reload();
+              } catch (e: any) {
+                setM("⚠ " + e.message);
+              }
+            }}
+          >
+            <RefreshCw size={13} />
+            <span>{data.connection ? "Reconnect / Sync" : "Connect Meta"}</span>
+          </button>
+        </div>
+        {m && <p className="mt-2 text-xs text-muted">{m}</p>}
+      </div>
+
+      {data.pages.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-border bg-card p-4">
+            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-muted">Lead-source Page</h4>
+            <div className="space-y-1.5">
+              {data.pages.map((p: any) => (
+                <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    checked={p.is_active}
+                    onChange={() => api("/settings/meta/select", { method: "POST", body: { page_id: p.page_id } }).then(reload)}
+                  />
+                  <span>{p.page_name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-card p-4">
+            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-muted">Ad Account</h4>
+            <div className="space-y-1.5">
+              {data.accounts.map((a: any) => (
+                <label key={a.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    checked={a.is_active}
+                    onChange={() =>
+                      api("/settings/meta/select", { method: "POST", body: { ad_account_id: a.ad_account_id } }).then(reload)
+                    }
+                  />
+                  <span>
+                    {a.name} ({a.ad_account_id})
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WA() {
+  const { data, reload } = useApi<any>("/settings/whatsapp");
+  const [f, setF] = useState<any>({});
+  const [msg, setMsg] = useState("");
+  const qr = useApi<any[]>("/whatsapp/quick-replies");
+  const [q, setQ] = useState<any>({});
+  const [ar, setAr] = useState<any>(null);
+  useEffect(() => {
+    if (data) setAr(data.autoreply);
+  }, [data]);
+  if (!data || !ar) return <Loading />;
+  return (
+    <>
+      <h4 className="mb-2 text-sm font-semibold">Connections</h4>
+      {data.connections.map((c: any) => (
+        <p key={c.id} className="mb-1 text-sm">
+          {c.display_number || c.phone_number_id} — {c.status}
+        </p>
+      ))}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {[
+          ["phone_number_id", "Phone number ID"],
+          ["waba_id", "WABA ID"],
+          ["display_number", "Display number"],
+          ["token", "Permanent access token"],
+        ].map(([k, l]) => (
+          <input
+            key={k}
+            className="input"
+            type={k === "token" ? "password" : "text"}
+            placeholder={l}
+            onChange={(e) => setF({ ...f, [k]: e.target.value })}
+          />
+        ))}
+      </div>
+      <button
+        className="btn btn-brand mt-2"
+        onClick={async () => {
+          try {
+            const r = await api("/settings/whatsapp/connect", { method: "POST", body: f });
+            setMsg(`Connected. Webhook: <API>/api/webhooks/whatsapp · Verify token: ${r.verify_token}`);
+            reload();
+          } catch (e: any) {
+            setMsg("⚠ " + e.message);
+          }
+        }}
+      >
+        Connect number
+      </button>
+      <p className="mt-2 break-all text-xs text-muted">{msg}</p>
+
+      <h4 className="mt-6 mb-2 text-sm font-semibold">Quick replies</h4>
+      <div className="mb-2 flex flex-wrap gap-2">
+        <input className="input w-full sm:max-w-40" placeholder="Title" onChange={(e) => setQ({ ...q, title: e.target.value })} />
+        <input className="input flex-1" placeholder="Message" onChange={(e) => setQ({ ...q, body: e.target.value })} />
+        <button className="btn btn-ghost" onClick={() => api("/whatsapp/quick-replies", { method: "POST", body: q }).then(qr.reload)}>
+          Add
+        </button>
+      </div>
+      {qr.data?.map((r) => (
+        <p key={r.id} className="text-sm">
+          <b>{r.title}</b> — {r.body}{" "}
+          <button className="text-xs text-red-600" onClick={() => api("/whatsapp/quick-replies/" + r.id, { method: "DELETE" }).then(qr.reload)}>
+            ×
+          </button>
+        </p>
+      ))}
+
+      <h4 className="mt-6 mb-2 text-sm font-semibold">Auto-reply</h4>
+      <label className="mb-2 block text-sm">
+        <input type="checkbox" checked={!!ar.enabled} onChange={(e) => setAr({ ...ar, enabled: e.target.checked })} /> Reply to first message from a new contact
+      </label>
+      <label className="mb-2 block text-sm">
+        <input type="checkbox" checked={!!ar.ai} onChange={(e) => setAr({ ...ar, ai: e.target.checked })} /> Use AI (message below becomes business instructions)
+      </label>
+      <textarea className="input" rows={3} value={ar.message || ""} onChange={(e) => setAr({ ...ar, message: e.target.value })} />
+      <Save onSave={() => api("/settings/whatsapp/autoreply", { method: "PUT", body: ar })} />
+    </>
+  );
+}
+
+function General() {
+  const { data } = useApi<any>("/settings/general");
+  const [f, setF] = useState<any>({});
+  useEffect(() => {
+    if (data) setF(data);
+  }, [data]);
+  const [pw, setPw] = useState<any>({ current: "", next: "" });
+  if (!data) return <Loading />;
+  return (
+    <>
+      <p className="mb-3 text-sm text-muted">
+        Workspace: {data.workspace} · Plan: {data.plan}
+      </p>
+      <Field label="Company name">
+        <input className="input" value={f.company_name || ""} onChange={(e) => setF({ ...f, company_name: e.target.value })} />
+      </Field>
+      <Save onSave={() => api("/settings/general", { method: "PUT", body: f })} />
+      <h4 className="mt-6 mb-2 text-sm font-semibold">Change my password</h4>
+      <div className="flex flex-wrap gap-2">
+        <input
+          className="input w-full sm:max-w-48"
+          type="password"
+          placeholder="Current"
+          value={pw.current}
+          onChange={(e) => setPw({ ...pw, current: e.target.value })}
+        />
+        <input
+          className="input w-full sm:max-w-48"
+          type="password"
+          placeholder="New (8+)"
+          value={pw.next}
+          onChange={(e) => setPw({ ...pw, next: e.target.value })}
+        />
+        <Save label="Update" onSave={() => api("/me/password", { method: "POST", body: pw })} />
+      </div>
+    </>
+  );
+}
+
+function Panel({ p }: { p: string }) {
+  if (p === "General") return <General />;
+  if (p === "Pipeline Stages") return <Stages />;
+  if (p === "Facebook / Meta") return <Meta />;
+  if (p === "WhatsApp Connections" || p === "Auto-Reply & AI") return <WA />;
+  if (p === "Lead Sources") return <List path="sources" cols={["Slug", "Label"]} fields={[["slug", "slug (e.g. referral)"], ["label", "Label"]]} />;
+  if (p === "Tags") return <List path="tags" cols={["Name", "Color"]} fields={[["name", "Tag name"], ["color", "#hex"]]} />;
+  if (p === "Campaign Categories") return <List path="campaign-categories" cols={["Name"]} fields={[["name", "Category name"]]} />;
+  if (p === "Exotel")
+    return (
+      <Integration
+        provider="exotel"
+        note="From Exotel dashboard → API settings. Set the call StatusCallback to <API>/api/webhooks/exotel/<your tenant id>."
+        fields={[
+          ["sid", "Account SID"],
+          ["subdomain", "Subdomain (api.in.exotel.com)"],
+          ["api_key", "API key"],
+          ["api_token", "API token"],
+          ["exophone", "ExoPhone (caller ID)"],
+        ]}
+      />
+    );
+  if (p === "Browser WebRTC") return <WebRtcSettings />;
+  if (p === "Android Call Sync") return <AndroidSyncPanel />;
+  if (p === "Meta CAPI")
+    return (
+      <Integration
+        provider="meta_capi"
+        note="Sends conversion events (e.g. Closed → Purchase) back to Meta. Map stages to events via /settings/capi."
+        fields={[
+          ["pixel_id", "Pixel / Dataset ID"],
+          ["access_token", "Conversions API access token"],
+        ]}
+      />
+    );
+  if (p === "AI keys")
+    return (
+      <Integration
+        provider="ai"
+        note="Optional per-workspace override. Platform default is set by the Stibe admin."
+        fields={[
+          ["groq_key", "Groq API key"],
+          ["gemini_key", "Gemini API key"],
+        ]}
+      />
+    );
+  if (p === "Google Sheets")
+    return (
+      <Integration
+        provider="google_sheets"
+        note="Google Sheets lead sync — enter the service-account JSON and sheet ID."
+        fields={[
+          ["sheet_id", "Sheet ID"],
+          ["service_account_json", "Service account JSON"],
+        ]}
+      />
+    );
+  if (p === "Team Members") return <Link href="/team" className="btn btn-brand">Open Team</Link>;
+  if (p === "Activity Log") return <LogPanel />;
+  if (p === "Web Forms") return <Forms />;
+  if (p === "Work activity") return <WorkAct />;
+  if (p === "Lead Columns") return <Cols />;
+  return <p className="text-sm text-muted">Region rules: {p}</p>;
+}
+
+function LogPanel() {
+  const { data } = useApi<any[]>("/settings/activity-log");
+  return (
+    <Table
+      cols={["When", "User", "Action", "Entity"]}
+      empty="No activity."
+      rows={(data || []).map((a) => [fdate(a.created_at), a.user_name || "system", a.action, a.entity || "—"])}
+    />
+  );
+}
+
+function WebRtcSettings() {
+  const { data } = useApi<any>("/settings/integrations/webrtc");
+  const [f, setF] = useState<any>({ provider: "sip_wss", enabled: false });
+  useEffect(() => {
+    if (data) setF({ provider: "sip_wss", enabled: false, ...data });
+  }, [data]);
+  if (!data) return <Loading />;
+  return (
+    <div className="space-y-3">
+      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-subtle/40 px-3 py-2.5 text-sm font-medium">
+        <input
+          type="checkbox"
+          checked={Boolean(f.enabled)}
+          onChange={(e) => setF({ ...f, enabled: e.target.checked })}
+        />
+        <span>Enable Browser WebRTC Softphone for team counselors</span>
+      </label>
+
+      <Field label="WebRTC Provider">
+        <select
+          className="input"
+          value={f.provider || "sip_wss"}
+          onChange={(e) => setF({ ...f, provider: e.target.value })}
+        >
+          <option value="sip_wss">SIP over WebSocket (WSS / Asterisk / FreeSWITCH)</option>
+          <option value="exotel_webrtc">Exotel AgentStream WebRTC</option>
+          <option value="twilio_voice">Twilio Voice JS SDK</option>
+        </select>
+      </Field>
+
+      {[
+        ["wss_url", "WebSocket Signaling URL (e.g. wss://sip.yourdomain.com:8089/ws)"],
+        ["sip_domain", "SIP Domain / Realm"],
+        ["caller_id", "Outbound Caller ID / ExoPhone"],
+        ["app_sid", "Application / TwiML / ExoML App SID (optional)"],
+        ["api_key", "WebRTC API Key / Account SID"],
+        ["api_secret", "WebRTC API Secret / Auth Token"],
+        ["stun_url", "ICE STUN/TURN URL (default: stun:stun.l.google.com:19302)"],
+      ].map(([k, l]) => (
+        <Field key={k} label={l}>
+          <input
+            className="input"
+            type={/secret|token/i.test(k) ? "password" : "text"}
+            value={f[k] || ""}
+            onChange={(e) => setF({ ...f, [k]: e.target.value })}
+          />
+        </Field>
+      ))}
+      <Save onSave={() => api("/settings/integrations/webrtc", { method: "PUT", body: f })} />
+    </div>
+  );
+}
+
+function AndroidSyncPanel() {
+  const { data } = useApi<any>("/calls/methods");
+  if (!data) return <Loading />;
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="rounded-2xl border border-border bg-subtle/40 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-bold text-foreground">Cloudflare R2 Audio Storage</span>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              data.android_sim?.r2_ready
+                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+            }`}
+          >
+            {data.android_sim?.r2_ready ? "R2 Connected" : "Set R2_ENDPOINT / keys in API .env"}
+          </span>
+        </div>
+        <p className="mt-1.5 text-muted">
+          Your internal Android recorder app uploads compressed call audio (.m4a/.mp3) directly to Cloudflare R2 using a short-lived presigned URL, then ingests call metadata and triggers or receives AI transcripts/translations.
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-2xl border border-border bg-card p-4">
+        <div className="font-bold text-foreground">1. Request R2 Upload URL</div>
+        <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
+          POST /api/v1/crm/calls/upload-url · {"{ filename: \"call.m4a\", content_type: \"audio/mp4\" }"}
+        </code>
+
+        <div className="pt-2 font-bold text-foreground">2. Sync Android SIM Call + Recording Key</div>
+        <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
+          POST /api/v1/crm/calls/mobile-ingest · {"{ phone, direction, outcome, duration_sec, started_at, recording_key, transcript, translated_text }"}
+        </code>
+
+        <div className="pt-2 font-bold text-foreground">3. Push AI Transcript / Translation (or Trigger AI Analysis)</div>
+        <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
+          POST /api/v1/crm/calls/:id/analyze · {"{ transcript, translated_text, transcript_only?: boolean, async?: boolean }"}
+        </code>
+      </div>
+    </div>
+  );
+}
+
+function Forms() {
+  const { data, reload } = useApi<any[]>("/settings/web-forms");
+  const [n, setN] = useState("");
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <input className="input w-full sm:max-w-xs" placeholder="Form name" value={n} onChange={(e) => setN(e.target.value)} />
+        <button
+          className="btn btn-brand"
+          onClick={() =>
+            api("/settings/web-forms", { method: "POST", body: { name: n } }).then(() => {
+              playSound("save");
+              setN("");
+              reload();
+            })
+          }
+        >
+          Create
+        </button>
+      </div>
+      {data?.map((f) => (
+        <div key={f.id} className="mb-2 rounded-xl border border-border p-3 text-sm">
+          <b>{f.name}</b>
+          <p className="break-all font-mono text-xs text-muted">
+            POST {"<API>"}/api/public/forms/{f.public_key} — JSON {"{ name, phone, email, … }"}
+          </p>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function WorkAct() {
+  const { data } = useApi<any>("/settings/work-activity");
+  const [f, setF] = useState<any>({});
+  useEffect(() => {
+    if (data) setF(data);
+  }, [data]);
+  return (
+    <>
+      {[
+        ["idle_after_sec", "Mark idle after (seconds)"],
+        ["away_after_sec", "Mark away after (seconds)"],
+      ].map(([k, l]) => (
+        <Field key={k} label={l}>
+          <input type="number" className="input max-w-48" value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: +e.target.value })} />
+        </Field>
+      ))}
+      <Save onSave={() => api("/settings/work-activity", { method: "PUT", body: f })} />
+    </>
+  );
+}
+
+function Cols() {
+  const { data } = useApi<any[]>("/settings/lead-columns");
+  const [sel, setSel] = useState<string[]>([]);
+  useEffect(() => {
+    if (data) setSel(data.filter((d) => d.shown).map((d) => d.key));
+  }, [data]);
+  return (
+    <>
+      <p className="mb-3 text-sm text-muted">
+        Custom fields found on your leads (e.g. from Meta forms). Tick the ones to show in the Leads detail.
+      </p>
+      {data?.length ? (
+        data.map((c) => (
+          <label key={c.key} className="mb-1 flex gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={sel.includes(c.key)}
+              onChange={(e) => setSel(e.target.checked ? [...sel, c.key] : sel.filter((k) => k !== c.key))}
+            />
+            {c.key} <span className="text-muted">({c.leads} leads)</span>
+          </label>
+        ))
+      ) : (
+        <p className="text-sm text-muted">No custom fields yet.</p>
+      )}
+      <Save onSave={() => api("/settings/lead-columns", { method: "PUT", body: { keys: sel } })} />
+    </>
+  );
+}
+
+function S() {
+  const sp = useSearchParams();
+  const [p, setP] = useState(sp.get("p") || "General");
+  const [search, setSearch] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const filteredGroups = Object.entries(GROUPS)
+    .map(([g, items]) => {
+      const matched = search.trim()
+        ? items.filter((i) => i.toLowerCase().includes(search.toLowerCase()) || g.toLowerCase().includes(search.toLowerCase()))
+        : items;
+      return [g, matched] as [string, string[]];
+    })
+    .filter(([, items]) => items.length > 0);
+
+  return (
+    <div className="space-y-4 pb-6">
+      <PageHeader
+        title="Settings"
+        sub="Everything you can configure in one place — workspace, leads, WhatsApp, calls, and integrations."
+      />
+      <div className="grid gap-4 md:grid-cols-[240px_1fr]">
+        <aside className="bento self-start p-3 text-xs">
+          <div className="relative mb-3">
+            <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              className="input h-8 w-full pl-8 text-xs"
+              placeholder="Search settings..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <nav className="flex gap-3 overflow-x-auto md:block md:space-y-2">
+            {filteredGroups.map(([g, items]) => {
+              const isOpen = search.trim() ? true : !collapsed[g];
+              return (
+                <div key={g} className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCollapsed((c) => ({ ...c, [g]: !c[g] }))}
+                    className="flex w-full cursor-pointer items-center justify-between px-1.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted hover:text-foreground"
+                  >
+                    <span className="flex items-center gap-1">
+                      {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                      <span>{g}</span>
+                    </span>
+                    <span className="font-mono text-[10px] opacity-70">{items.length}</span>
+                  </button>
+                  {isOpen && (
+                    <div className="mt-0.5 flex gap-1 md:block md:space-y-0.5">
+                      {items.map((i) => {
+                        const active = p === i;
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => {
+                              playSound("tab");
+                              setP(i);
+                            }}
+                            className={`block cursor-pointer whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors md:w-full ${
+                              active
+                                ? "bg-subtle font-semibold text-foreground"
+                                : "text-muted hover:bg-subtle/60 hover:text-foreground"
+                            }`}
+                          >
+                            {i}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <Card title={p}>
+          {STAGE_SUBTITLES[p] && <p className="-mt-2 mb-3 text-xs text-muted">{STAGE_SUBTITLES[p]}</p>}
+          <Panel p={p} />
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <Suspense>
+      <S />
+    </Suspense>
+  );
+}

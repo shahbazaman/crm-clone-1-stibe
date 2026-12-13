@@ -18,6 +18,8 @@ services:
       - work_mem=8MB
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./database/002_scale_indexes.sql:/docker-entrypoint-initdb.d/002_scale_indexes.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stibe} -d ${POSTGRES_DB:-stibe_crm}"]
       interval: 10s
@@ -40,17 +42,13 @@ services:
     build:
       context: ./crm/api
     restart: unless-stopped
-    command: ["sh", "-c", "npm run migrate && npm start"]
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ./database:/database:ro
     environment:
       PORT: 4000
-      MIGRATIONS_DIR: /database
       DATABASE_URL: postgres://${POSTGRES_USER:-stibe}:${POSTGRES_PASSWORD:-stibe}@postgres:5432/${POSTGRES_DB:-stibe_crm}
       REDIS_URL: redis://redis:6379
       PG_POOL_MAX: 25
@@ -66,11 +64,8 @@ services:
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_BUCKET: ${R2_BUCKET:-stibe-recordings}
       R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
+    volumes:
+      - ./database:/database:ro
     expose:
       - "4000"
 
@@ -80,7 +75,7 @@ services:
     command: ["npm", "run", "worker"]
     restart: unless-stopped
     depends_on:
-      api:
+      postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -103,8 +98,7 @@ services:
         NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
     restart: unless-stopped
     depends_on:
-      api:
-        condition: service_healthy
+      - api
     environment:
       PORT: 3000
       NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
@@ -116,7 +110,7 @@ services:
       context: ./admin
     restart: unless-stopped
     depends_on:
-      api:
+      postgres:
         condition: service_healthy
     environment:
       PORT: 3100
@@ -136,9 +130,9 @@ services:
       - admin
       - api
     environment:
-      CRM_DOMAIN: ${CRM_DOMAIN}
-      API_DOMAIN: ${API_DOMAIN}
-      ADMIN_DOMAIN: ${ADMIN_DOMAIN}
+      CRM_DOMAIN: ${CRM_DOMAIN:-crm.yourdomain.com}
+      API_DOMAIN: ${API_DOMAIN:-api.yourdomain.com}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.yourdomain.com}
     ports:
       - "80:80"
       - "443:443"

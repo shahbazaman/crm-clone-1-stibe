@@ -17,6 +17,7 @@ out/
 **/.env.*
 !.env.example
 !**/.env.example
+!**/.env.*.example
 
 # Logs, OS, editors
 *.log

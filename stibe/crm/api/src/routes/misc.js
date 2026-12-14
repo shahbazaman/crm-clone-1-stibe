@@ -16,10 +16,10 @@ work.post("/heartbeat", wrap(async (req, res) => { const st = ["active", "idle",
 work.post("/break", wrap(async (req, res) => { const kind = req.body.kind; if (!kind) { await q("UPDATE work_activity_segments SET ended_at=now() WHERE user_id=$1 AND ended_at IS NULL", [req.user.uid]); return res.json({ ok: true, onBreak: false }); }
   if (!["food", "break", "other"].includes(kind)) throw bad("Invalid break kind"); await q("INSERT INTO work_activity_segments(tenant_id,user_id,state,started_at,break_kind) VALUES($1,$2,'on_break',now(),$3)", [req.user.tid, req.user.uid, kind]); res.json({ ok: true, onBreak: true, kind }); }));
 work.get("/break", wrap(async (req, res) => res.json(await one("SELECT break_kind kind, started_at FROM work_activity_segments WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1", [req.user.uid]) || { kind: null })));
-// Enceladus: answers questions using Hybrid RAG (live CRM SQL retrieval + tenant Knowledge Base chunks)
+// Naume Bot AI: answers questions using Hybrid RAG (live CRM SQL retrieval + tenant Knowledge Base chunks)
 enc.post("/chat", wrap(async (req, res) => {
   const t = req.user.tid;
-  if (!isManager(req.user)) throw bad("Enceladus is available to managers and admins", 403);
+  if (!isManager(req.user)) throw bad("Naume Bot is available to managers and admins", 403);
   const message = String(req.body?.message || "").trim();
   if (!message) throw bad("Message is required");
 
@@ -39,7 +39,7 @@ enc.post("/chat", wrap(async (req, res) => {
       {
         role: "system",
         content:
-          "You are Enceladus, the AI analyst inside Naume CRM. Answer using ONLY the LIVE CRM DATA and KNOWLEDGE BASE DOCS below. If the data does not contain the answer, say so plainly and mention which document or integration is missing. Be concise; use ₹ for money.\nLIVE CRM DATA: " +
+          "You are Naume Bot, the AI assistant inside Naume CRM. Answer using ONLY the LIVE CRM DATA and KNOWLEDGE BASE DOCS below. If the data does not contain the answer, say so plainly and mention which document or integration is missing. Be concise; use ₹ for money.\nLIVE CRM DATA: " +
           JSON.stringify(ctx) +
           kbBlock,
       },

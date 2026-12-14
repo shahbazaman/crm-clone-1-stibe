@@ -19,6 +19,6 @@ const v = express.Router(); v.use("/auth", authLimiter); v.post("/auth/login", l
 v.use(auth);
 v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/devices", devices); v.use("/whatsapp", whatsapp); v.use("/promotions", promotions); v.use("/payments", payments);
 v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.use("/reports", reports); v.use("/dashboards", dashboards); v.use("/ads", ads);
-v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/enceladus", enc); v.use("/me", profile); v.use("/knowledge", knowledge);
+v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/ai", enc); v.use("/enceladus", enc); v.use("/me", profile); v.use("/knowledge", knowledge);
 app.use("/api/v1/crm", v); app.use((_q, res) => res.status(404).json({ error: "Not found" }));
 if (process.argv[1]?.endsWith("index.js")) { const port = process.env.PORT || 4000; startInProcessScheduler(); app.listen(port, () => console.log("Naume CRM API on :" + port)); }

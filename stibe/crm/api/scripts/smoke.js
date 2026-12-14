@@ -42,7 +42,7 @@ r = await call("POST", A + "/leads/bulk-assign", { filter: {}, assigned_to: agId
 r = await call("PUT", A + "/settings/integrations/exotel", { sid: "s", api_key: "k", api_token: "t", exophone: "0800" }); r = await call("GET", A + "/settings/integrations/exotel"); ok("integration secrets encrypted+masked", r.j.api_token === "••••••" && r.j.sid === "s", r.j);
 r = await call("POST", A + "/whatsapp/send", { to: "+919876500001", body: "hi" }); ok("whatsapp send w/o connection → 412", r.s === 412, r);
 const hasPlatAi = (await pool.query("SELECT 1 FROM platform_settings WHERE key='ai'")).rowCount > 0;
-r = await call("POST", A + "/enceladus/chat", { message: "hello" }); ok(hasPlatAi ? "enceladus replies when AI key set" : "enceladus w/o AI key → 412", hasPlatAi ? (r.s === 200 && typeof r.j.reply === "string") : r.s === 412, r);
+r = await call("POST", A + "/ai/chat", { message: "hello" }); ok(hasPlatAi ? "naume bot replies when AI key set" : "naume bot w/o AI key → 412", hasPlatAi ? (r.s === 200 && typeof r.j.reply === "string") : r.s === 412, r);
 r = await call("GET", A + "/dashboards/overview"); ok("ads balance unavailable reason", r.j.ads.available === false);
 r = await call("DELETE", A + `/leads/${id}`); r = await call("GET", A + "/trash"); ok("trash lists deleted", r.j.length === 1);
 r = await call("POST", A + "/trash/restore", { ids: [id] }); ok("restore", r.j.restored === 1);
@@ -109,8 +109,8 @@ r = await call("POST", A + "/knowledge", { title: "Fee Policy 2026", category: "
 r = await call("GET", A + "/knowledge"); ok("kb list docs", r.s === 200 && r.j.some((x) => x.id === kbId), r.j);
 r = await call("POST", A + "/knowledge/search", { query: "tuition fee scholarship" }); ok("kb hybrid search", r.s === 200 && r.j.results.length >= 1 && r.j.results[0].title === "Fee Policy 2026", r.j);
 if (hasPlatAi) {
-  r = await call("POST", A + "/enceladus/chat", { message: "What is our Plus Two tuition fee scholarship policy?" });
-  ok("enceladus RAG returns sources", r.s === 200 && Array.isArray(r.j.sources) && r.j.sources.length >= 1, r.j);
+  r = await call("POST", A + "/ai/chat", { message: "What is our Plus Two tuition fee scholarship policy?" });
+  ok("naume bot RAG returns sources", r.s === 200 && Array.isArray(r.j.sources) && r.j.sources.length >= 1, r.j);
 }
 r = await call("DELETE", A + `/knowledge/${kbId}`); ok("kb delete doc", r.s === 200);
 

@@ -21,7 +21,7 @@ const GROUPS: Record<string, string[]> = {
 const STAGE_SUBTITLES: Record<string, string> = {
   "Pipeline Stages": "Kanban columns & stage groups",
   "Lead Routing": "Round-robin & campaign assignment rules",
-  "Knowledge Base (RAG)": "Upload FAQs, brochures & pricing for Enceladus + WhatsApp AI",
+  "Knowledge Base (RAG)": "Upload FAQs, brochures & pricing for Naume Bot + WhatsApp AI",
   "WhatsApp Flows": "Keyword & multi-step interactive customer drip flows",
   Automations: "Inactive lead nudges & automatic call Whisper transcription",
   "Facebook / Meta": "Lead sync & ad accounts",

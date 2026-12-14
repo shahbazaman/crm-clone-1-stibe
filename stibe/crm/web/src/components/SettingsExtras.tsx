@@ -49,7 +49,7 @@ export function KnowledgeBasePanel() {
           <BookOpen size={15} className="text-brand" /> Add Document / FAQ / Brochure Text
         </div>
         <p className="text-muted">
-          Documents added here are chunked, indexed, and retrieved automatically by <b>Enceladus AI</b> and <b>WhatsApp AI Auto-Reply</b>.
+          Documents added here are chunked, indexed, and retrieved automatically by <b>Naume Bot AI</b> and <b>WhatsApp AI Auto-Reply</b>.
         </p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <input className="input sm:col-span-2" placeholder="Title (e.g. Fee Structure & Batches 2026)" value={title} onChange={(e) => setTitle(e.target.value)} />

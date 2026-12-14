@@ -1,13 +1,15 @@
 "use client";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { Download, Printer } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Download, Printer, Sparkles } from "lucide-react";
 import { PageHeader, Tabs, Card, Kpi, Table, RangeBar, rq, Empty, Loading } from "@/components/ui";
-import { useApi, dur, fdate, download } from "@/lib/api";
+import { useApi, api, dur, fdate, download, inr } from "@/lib/api";
 import AudioPlayer from "@/components/AudioPlayer";
 
 const TABS = [
   ["pulse", "Pulse"],
+  ["conversion", "Conversion"],
   ["calls", "Calls"],
   ["call-analysis", "Call Analysis"],
   ["agent-analysis", "Agent Analysis"],
@@ -17,11 +19,19 @@ const TABS = [
 ].map(([id, label]) => ({ id, label }));
 
 function R() {
-  const [t, setT] = useState("pulse");
+  const sp = useSearchParams();
+  const [t, setT] = useState(sp.get("tab") || "pulse");
   const [range, setRange] = useState("30d");
+  const [busyCall, setBusyCall] = useState("");
   const r = rq(range);
 
+  useEffect(() => {
+    const qTab = sp.get("tab");
+    if (qTab && TABS.some((x) => x.id === qTab)) setT(qTab);
+  }, [sp]);
+
   const pulse = useApi<any>(t === "pulse" ? "/reports/pulse?" + r : null);
+  const conv = useApi<any>(t === "conversion" ? "/dashboards/sales?" + r : null);
   const calls = useApi<any>(t === "calls" ? "/calls/summary?" + r : null);
   const queue = useApi<any>(t === "call-analysis" ? "/calls/analysis/queue?" + r : null);
   const aa = useApi<any[]>(t === "agent-analysis" ? "/reports/agent-analysis?" + r : null);
@@ -80,6 +90,36 @@ function R() {
           <Loading />
         ))}
 
+      {t === "conversion" &&
+        (conv.data ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <Kpi dark label="Leads" value={conv.data.cur?.leads ?? 0} />
+              <Kpi label="Admissions" value={conv.data.cur?.admissions ?? 0} />
+              <Kpi
+                label="Conversion Rate"
+                value={conv.data.cur?.leads ? ((100 * (conv.data.cur?.admissions || 0)) / conv.data.cur.leads).toFixed(1) + "%" : "0%"}
+              />
+              <Kpi label="Realized Revenue" value={inr(conv.data.cur?.revenue ?? 0)} />
+            </div>
+            <Card title="Channel Conversion Attribution">
+              <Table
+                cols={["Source", "Leads", "Chats", "Conversions", "Conv %"]}
+                empty="No channel conversions yet."
+                rows={(conv.data.channels || []).map((c: any) => [
+                  c.source || "unknown",
+                  c.leads,
+                  c.chats,
+                  c.conv,
+                  c.leads ? ((100 * c.conv) / c.leads).toFixed(1) + "%" : "0%",
+                ])}
+              />
+            </Card>
+          </div>
+        ) : (
+          <Loading />
+        ))}
+
       {t === "calls" &&
         (calls.data ? (
           calls.data.total ? (
@@ -129,7 +169,30 @@ function R() {
                 dur(c.duration_sec),
                 c.status === "done" ? `Score ${c.analysis?.score ?? "—"}` : c.status,
                 <span key="tr" className="block max-w-52 truncate text-xs text-muted">{c.translated_text || c.transcript || "—"}</span>,
-                <AudioPlayer key="a" id={c.id} />,
+                <div key="a" className="flex flex-wrap items-center gap-2">
+                  <AudioPlayer id={c.id} />
+                  {c.status !== "done" && (
+                    <button
+                      type="button"
+                      disabled={busyCall === c.id}
+                      className="btn btn-ghost px-2 py-1 text-[11px]"
+                      onClick={async () => {
+                        setBusyCall(c.id);
+                        try {
+                          await api(`/calls/${c.id}/transcribe`, { method: "POST", body: { score: true } });
+                          queue.reload();
+                        } catch (e: any) {
+                          alert(e.message);
+                        } finally {
+                          setBusyCall("");
+                        }
+                      }}
+                    >
+                      <Sparkles size={11} />
+                      {busyCall === c.id ? "Transcribing…" : "Transcribe & Score"}
+                    </button>
+                  )}
+                </div>,
               ])}
             />
           </div>

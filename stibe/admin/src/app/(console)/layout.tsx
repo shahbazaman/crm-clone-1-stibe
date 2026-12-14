@@ -130,7 +130,7 @@ export default function C({ children }: { children: React.ReactNode }) {
           <Logo />
         </div>
         <div className="flex items-center gap-1.5">
-          <InstallAppButton appName="Stibe Admin" compact />
+          <InstallAppButton appName="Naume Admin" compact />
           <button
             type="button"
             onClick={toggleSound}
@@ -173,7 +173,7 @@ export default function C({ children }: { children: React.ReactNode }) {
                 title="Expand sidebar"
                 className="group flex h-11 w-11 items-center justify-center rounded-full bg-subtle ring-1 ring-border transition-all hover:scale-105 hover:ring-brand/40 active:scale-95"
               >
-                <img src="/icon.png" alt="Stibe" width={26} height={26} className="rounded-lg object-contain" />
+                <img src="/icon.png" alt="Naume" width={26} height={26} className="rounded-lg object-contain" />
               </button>
             ) : (
               <>
@@ -196,7 +196,7 @@ export default function C({ children }: { children: React.ReactNode }) {
           <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">{renderLinks(collapsed)}</nav>
 
           <div className="shrink-0 space-y-1 border-t border-border/70 px-2.5 py-2.5">
-            {!collapsed && <InstallAppButton appName="Stibe Admin" />}
+            {!collapsed && <InstallAppButton appName="Naume Admin" />}
             <button
               className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-subtle hover:text-foreground ${
                 collapsed ? "justify-center px-0" : ""
@@ -257,7 +257,7 @@ export default function C({ children }: { children: React.ReactNode }) {
             </div>
             <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5">{renderLinks(false)}</nav>
             <div className="mt-2 space-y-1.5 border-t border-border pt-3">
-              <InstallAppButton appName="Stibe Admin" />
+              <InstallAppButton appName="Naume Admin" />
               <button
                 className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-muted hover:bg-subtle hover:text-foreground"
                 onClick={logout}

@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js";
+import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js";
 export const search = Router(); export const notif = Router(); export const work = Router(); export const enc = Router(); export const profile = Router();
 search.get("/", wrap(async (req, res) => { const s = (req.query.q || "").trim(); if (!s) return res.json([]); const own = isManager(req.user) ? "" : ` AND assigned_to='${req.user.uid}'`; const digits = s.replace(/\D/g, "");
   res.json(await rows(`SELECT id,name,phone,email,stage FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL${own} AND (name ILIKE $2 OR phone ILIKE $2 OR email ILIKE $2 OR company ILIKE $2 OR ($3<>'' AND regexp_replace(COALESCE(phone,''),'\\D','','g') LIKE $3)) ORDER BY created_at DESC LIMIT 8`, [req.user.tid, `%${s}%`, digits.length >= 2 ? `%${digits}%` : ""])); }));
@@ -16,12 +16,41 @@ work.post("/heartbeat", wrap(async (req, res) => { const st = ["active", "idle",
 work.post("/break", wrap(async (req, res) => { const kind = req.body.kind; if (!kind) { await q("UPDATE work_activity_segments SET ended_at=now() WHERE user_id=$1 AND ended_at IS NULL", [req.user.uid]); return res.json({ ok: true, onBreak: false }); }
   if (!["food", "break", "other"].includes(kind)) throw bad("Invalid break kind"); await q("INSERT INTO work_activity_segments(tenant_id,user_id,state,started_at,break_kind) VALUES($1,$2,'on_break',now(),$3)", [req.user.tid, req.user.uid, kind]); res.json({ ok: true, onBreak: true, kind }); }));
 work.get("/break", wrap(async (req, res) => res.json(await one("SELECT break_kind kind, started_at FROM work_activity_segments WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1", [req.user.uid]) || { kind: null })));
-// Enceladus: answers questions using live CRM aggregates as grounding context
-enc.post("/chat", wrap(async (req, res) => { const t = req.user.tid; if (!isManager(req.user)) throw bad("Enceladus is available to managers and admins", 403);
-  const ctx = await one(`SELECT (SELECT count(*)::int FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL) leads,
-    (SELECT json_object_agg(stage,n) FROM (SELECT stage,count(*)::int n FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL GROUP BY stage) x) by_stage,
-    (SELECT json_object_agg(source,n) FROM (SELECT source,count(*)::int n FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL GROUP BY source) x) by_source,
-    (SELECT json_agg(a) FROM (SELECT u.full_name, count(*) FILTER (WHERE c.outcome='connected')::int connected, count(c.id)::int calls FROM users u LEFT JOIN exotel_call_logs c ON c.agent_id=u.id AND c.started_at>now()-interval '30 days' WHERE u.tenant_id=$1 GROUP BY u.id) a) agents_30d,
-    (SELECT count(*)::int FROM reminders WHERE tenant_id=$1 AND status='pending' AND due_at<now()) overdue_tasks,
-    (SELECT COALESCE(sum(paid),0)::float FROM fee_admission_records WHERE tenant_id=$1) collected`, [t]);
-  const history = (req.body.history || []).slice(-8); const text = await ai(t, [{ role: "system", content: "You are Enceladus, the AI analyst inside Stibe CRM. Answer using ONLY the CRM data below. If the data does not contain the answer, say so plainly and say which integration or data is missing. Be concise; use ₹ for money.\nDATA: " + JSON.stringify(ctx) }, ...history, { role: "user", content: req.body.message }], { max: 700 }); res.json({ reply: text }); }));
+// Enceladus: answers questions using Hybrid RAG (live CRM SQL retrieval + tenant Knowledge Base chunks)
+enc.post("/chat", wrap(async (req, res) => {
+  const t = req.user.tid;
+  if (!isManager(req.user)) throw bad("Enceladus is available to managers and admins", 403);
+  const message = String(req.body?.message || "").trim();
+  if (!message) throw bad("Message is required");
+
+  const [ctx, kbHits] = await Promise.all([
+    retrieveLiveCrmContext(t, req.user, message),
+    retrieveKnowledgeBase(t, message, 5),
+  ]);
+
+  const kbBlock = kbHits.length
+    ? "\nKNOWLEDGE BASE DOCS:\n" + kbHits.map((k, idx) => `[KB-${idx + 1}: ${k.title} (${k.category})] ${k.snippet}`).join("\n")
+    : "";
+
+  const history = (req.body.history || []).slice(-8);
+  const text = await ai(
+    t,
+    [
+      {
+        role: "system",
+        content:
+          "You are Enceladus, the AI analyst inside Naume CRM. Answer using ONLY the LIVE CRM DATA and KNOWLEDGE BASE DOCS below. If the data does not contain the answer, say so plainly and mention which document or integration is missing. Be concise; use ₹ for money.\nLIVE CRM DATA: " +
+          JSON.stringify(ctx) +
+          kbBlock,
+      },
+      ...history,
+      { role: "user", content: message },
+    ],
+    { max: 800 }
+  );
+
+  res.json({
+    reply: text,
+    sources: kbHits.map((k) => ({ id: k.documentId, title: k.title, category: k.category, score: k.score })),
+  });
+}));

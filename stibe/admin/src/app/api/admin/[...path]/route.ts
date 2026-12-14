@@ -33,7 +33,7 @@ async function handle(req: NextRequest, path: string[]) {
     case "accounts": { if (!b && method === "GET") { const inv = await rows("SELECT i.*, t.company_name FROM crm_billing_invoices i JOIN tenants t ON t.id=i.tenant_id ORDER BY i.created_at DESC LIMIT 500"); return J({ invoices: inv, collected: inv.filter((i) => i.status === "PAID").reduce((s, i) => s + +i.amount_inr, 0), pending: inv.filter((i) => i.status === "PENDING").reduce((s, i) => s + +i.amount_inr, 0), open: inv.filter((i) => i.status === "PENDING").length, subscriptions: await rows("SELECT s.*, t.company_name FROM crm_subscriptions s JOIN tenants t ON t.id=s.tenant_id") }); }
       if (!b && method === "POST") { const n = "INV-" + new Date().getFullYear() + "-" + String(Date.now()).slice(-6); const gst = Math.round(body.amount_inr * 0.18 * 100) / 100; const inv = await one("INSERT INTO crm_billing_invoices(tenant_id,number,period_start,period_end,amount_inr,gst_inr,due_date,gstin) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *", [body.tenant_id, n, body.period_start, body.period_end, body.amount_inr, gst, body.due_date, body.gstin]); await log(admin, "Invoice Created", "invoice", inv.id, { tenant_id: body.tenant_id }); return J(inv, 201); }
       if (b && c2 === "close" && method === "POST") { const inv = await one("UPDATE crm_billing_invoices SET status='PAID', paid_at=now() WHERE id=$1 RETURNING *", [b]); await q("INSERT INTO subscription_payments(invoice_id,amount_inr,method) VALUES($1,$2,$3)", [b, inv.amount_inr, body.method || "manual"]); await log(admin, "Invoice Paid", "invoice", b, { tenant_id: inv.tenant_id }); return J(inv); }
-      if (b && c2 === "payment-link" && method === "POST") { const s = await platformCfg("razorpay"); if (!s.key_id || !s.key_secret) return fail("Razorpay is not configured (Settings → Billing & Email)", 412); const inv = await one("SELECT i.*, t.company_name, t.contact_email FROM crm_billing_invoices i JOIN tenants t ON t.id=i.tenant_id WHERE i.id=$1", [b]); const r = await fetch("https://api.razorpay.com/v1/payment_links", { method: "POST", headers: { Authorization: "Basic " + Buffer.from(`${s.key_id}:${s.key_secret}`).toString("base64"), "Content-Type": "application/json" }, body: JSON.stringify({ amount: Math.round((+inv.amount_inr + +inv.gst_inr) * 100), currency: "INR", description: `Stibe CRM ${inv.number}`, customer: { name: inv.company_name, email: inv.contact_email }, reference_id: inv.number }) }); const j = await r.json(); if (!r.ok) return fail(j.error?.description || "Razorpay error", 502); await q("UPDATE crm_billing_invoices SET razorpay_link_id=$1 WHERE id=$2", [j.id, b]); return J({ url: j.short_url }); } break; }
+      if (b && c2 === "payment-link" && method === "POST") { const s = await platformCfg("razorpay"); if (!s.key_id || !s.key_secret) return fail("Razorpay is not configured (Settings → Billing & Email)", 412); const inv = await one("SELECT i.*, t.company_name, t.contact_email FROM crm_billing_invoices i JOIN tenants t ON t.id=i.tenant_id WHERE i.id=$1", [b]); const r = await fetch("https://api.razorpay.com/v1/payment_links", { method: "POST", headers: { Authorization: "Basic " + Buffer.from(`${s.key_id}:${s.key_secret}`).toString("base64"), "Content-Type": "application/json" }, body: JSON.stringify({ amount: Math.round((+inv.amount_inr + +inv.gst_inr) * 100), currency: "INR", description: `Naume CRM ${inv.number}`, customer: { name: inv.company_name, email: inv.contact_email }, reference_id: inv.number }) }); const j = await r.json(); if (!r.ok) return fail(j.error?.description || "Razorpay error", 502); await q("UPDATE crm_billing_invoices SET razorpay_link_id=$1 WHERE id=$2", [j.id, b]); return J({ url: j.short_url }); } break; }
     case "enquiries": { if (method === "GET") return J(await rows("SELECT * FROM subscription_enquiries ORDER BY created_at DESC")); if (method === "PATCH" && b) return J(await one("UPDATE subscription_enquiries SET status=$1 WHERE id=$2 RETURNING *", [body.status, b])); break; }
     case "audit": { const p: any[] = []; let w = "TRUE"; if (sp.get("q")) { p.push(`%${sp.get("q")}%`); w = `(action ILIKE $1 OR entity ILIKE $1 OR user_name ILIKE $1)`; } return J(await rows(`SELECT a.*, t.company_name FROM audit_log a LEFT JOIN tenants t ON t.id=a.tenant_id WHERE ${w} ORDER BY a.created_at DESC LIMIT 500`, p)); }
     case "database": { if (b === "overview") return J({ size: (await one("SELECT pg_size_pretty(pg_database_size(current_database())) s")).s, version: (await one("SHOW server_version")).server_version, connections: await one("SELECT count(*)::int total, count(*) FILTER (WHERE state='active')::int active FROM pg_stat_activity WHERE datname=current_database()"), tables: await rows("SELECT relname name, n_live_tup::int rows, pg_size_pretty(pg_total_relation_size(relid)) size, pg_total_relation_size(relid)::float bytes, last_autovacuum, last_autoanalyze FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC") });
@@ -48,7 +48,7 @@ async function handle(req: NextRequest, path: string[]) {
         const to = String(body.to || "").trim();
         if (!to || !to.includes("@")) return fail("Enter a valid recipient email address", 400);
         try {
-          await testSendMail(s, to, "Stibe CRM — Test Email", "SMTP settings are working cleanly.");
+          await testSendMail(s, to, "Naume CRM — Test Email", "Email delivery settings are working cleanly.");
           await log(admin, "SMTP Test Sent", "settings", "smtp", { to });
           return J({ ok: true });
         } catch (e: any) {
@@ -69,7 +69,7 @@ async function testSendMail(s: any, to: string, subject: string, text: string) {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: `${s.from_name || "Stibe CRM"} <${fromAddr}>`, to: [to], subject, text }),
+      body: JSON.stringify({ from: `${s.from_name || "Naume CRM"} <${fromAddr}>`, to: [to], subject, text }),
     });
     const j: any = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || j.error?.message || `Resend error (${r.status})`);
@@ -80,8 +80,8 @@ async function testSendMail(s: any, to: string, subject: string, text: string) {
     let sock: any = implicitTls ? tls.connect(port, s.host, { servername: s.host }) : net.connect(port, s.host);
     let buf = "", stage = "greeting", step = 0;
     const send = (l: string) => sock.write(l + "\r\n");
-    const body = [`From: ${s.from_name || "Stibe"} <${s.from_address || s.username}>`, `To: ${to}`, `Subject: ${subject}`, `Content-Type: text/plain; charset=utf-8`, ``, `${text}`, `.`].join("\r\n");
-    const cmds = [`EHLO stibe.local`, `AUTH LOGIN`, Buffer.from(s.username || "").toString("base64"), Buffer.from(s.password || "").toString("base64"), `MAIL FROM:<${s.from_address || s.username}>`, `RCPT TO:<${to}>`, `DATA`, body, `QUIT`];
+    const body = [`From: ${s.from_name || "Naume CRM"} <${s.from_address || s.username}>`, `To: ${to}`, `Subject: ${subject}`, `Content-Type: text/plain; charset=utf-8`, ``, `${text}`, `.`].join("\r\n");
+    const cmds = [`EHLO naume.local`, `AUTH LOGIN`, Buffer.from(s.username || "").toString("base64"), Buffer.from(s.password || "").toString("base64"), `MAIL FROM:<${s.from_address || s.username}>`, `RCPT TO:<${to}>`, `DATA`, body, `QUIT`];
     const attach = (socket: any) => {
       socket.on("data", (d: Buffer) => {
         buf += d.toString();

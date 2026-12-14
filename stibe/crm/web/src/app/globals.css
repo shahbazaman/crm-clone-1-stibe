@@ -43,11 +43,13 @@ body{background-image:radial-gradient(#00000010 1px,transparent 1px);background-
 .dark .bento{border-color:#ffffff14;}
 .bento-interactive{cursor:pointer;}
 .bento-interactive:active{transform:scale(.97);}
+.kpi-icon{transition:background-color .16s var(--ease-out),color .16s var(--ease-out),transform .16s var(--ease-out);}
 @media (hover:hover) and (pointer:fine){
   .bento-interactive:hover{border-color:var(--bento-border-hover);box-shadow:var(--bento-shadow-hover);transform:translateY(-2px);}
+  .bento:hover .kpi-icon{background:var(--foreground)!important;color:var(--card)!important;transform:scale(1.06);}
 }
 
-/* black + grey hatched hero card matching reference Stibe bento UI */
+/* black + grey hatched hero card matching reference Naume bento UI */
 .texture-dark{background-color:#0a0a0b;color:#fff;background-image:repeating-linear-gradient(135deg,#ffffff10 0 2px,transparent 2px 9px),radial-gradient(circle at 85% 0%,#ffffff1f,transparent 55%),linear-gradient(145deg,#070708 0%,#121215 58%,#1e1e23 100%);border:1px solid #ffffff1f;box-shadow:0 14px 32px -8px #00000057,0 4px 12px -2px #0000002e;transition:transform .22s var(--ease-out),box-shadow .22s var(--ease-out);}
 @media (hover:hover) and (pointer:fine){
   .texture-dark:hover{transform:translateY(-2.5px);box-shadow:0 22px 42px -10px #00000075,0 6px 16px -3px #00000038;}

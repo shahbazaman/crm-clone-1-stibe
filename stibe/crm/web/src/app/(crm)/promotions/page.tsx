@@ -11,6 +11,7 @@ export default function Promo() {
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<string[]>([]);
   const [tpl, setTpl] = useState("");
+  const [schedAt, setSchedAt] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [rFilter, setRFilter] = useState("all");
 
@@ -189,14 +190,30 @@ export default function Promo() {
                 ))}
               </select>
             </Field>
+            <Field label="Schedule for later (optional — blank = send now)">
+              <input
+                type="datetime-local"
+                className="input"
+                value={schedAt}
+                onChange={(e) => setSchedAt(e.target.value)}
+              />
+            </Field>
             <button
               className="btn btn-brand"
               disabled={!tpl || !sel.length}
               onClick={async () => {
                 try {
-                  const r = await api("/promotions/campaigns", { method: "POST", body: { template_name: tpl, contact_ids: sel } });
-                  alert(`Sent ${r.sent}, failed ${r.failed}`);
+                  const r = await api("/promotions/campaigns", {
+                    method: "POST",
+                    body: {
+                      template_name: tpl,
+                      contact_ids: sel,
+                      ...(schedAt ? { scheduled_at: new Date(schedAt).toISOString() } : {}),
+                    },
+                  });
+                  alert(r.scheduled ? `Scheduled for ${r.recipients} contacts` : `Sent ${r.sent ?? sel.length}, failed ${r.failed ?? 0}`);
                   setM(false);
+                  setSchedAt("");
                   camps.reload();
                   st.reload();
                 } catch (e: any) {
@@ -204,7 +221,7 @@ export default function Promo() {
                 }
               }}
             >
-              Send to {sel.length}
+              {schedAt ? `Schedule for ${sel.length}` : `Send to ${sel.length}`}
             </button>
           </>
         ) : (

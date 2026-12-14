@@ -13,7 +13,7 @@ const SUGGEST = [
 export default function Enceladus() {
   const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
-  const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string; sources?: { title: string; category: string }[] }[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -24,8 +24,8 @@ export default function Enceladus() {
     setQ("");
     setBusy(true);
     try {
-      const r = await api("/enceladus/chat", { method: "POST", body: { message: t, history: msgs } });
-      setMsgs([...next, { role: "assistant", content: r.reply }]);
+      const r = await api("/enceladus/chat", { method: "POST", body: { message: t, history: msgs.map((m) => ({ role: m.role, content: m.content })) } });
+      setMsgs([...next, { role: "assistant", content: r.reply, sources: r.sources || [] }]);
     } catch (e: any) {
       setMsgs([...next, { role: "assistant", content: "⚠ " + e.message }]);
     }
@@ -76,7 +76,7 @@ export default function Enceladus() {
                 <Sparkles size={16} />
                 Enceladus
               </div>
-              <div className="text-[10px] opacity-75">CRM Intelligence Agent · Stibe AI</div>
+              <div className="text-[10px] opacity-75">CRM RAG Intelligence · Naume AI</div>
             </div>
             <button onClick={() => setOpen(false)} aria-label="Close AI chat" className="rounded-lg p-1 hover:bg-white/10">
               <X size={16} />
@@ -101,6 +101,15 @@ export default function Enceladus() {
                 }`}
               >
                 {m.content}
+                {m.sources && m.sources.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1 border-t border-border/60 pt-1.5">
+                    {m.sources.map((s, idx) => (
+                      <span key={idx} className="rounded-full bg-card px-2 py-0.5 text-[10px] font-medium text-muted">
+                        KB: {s.title}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
             {busy && <div className="text-xs text-muted">Thinking…</div>}

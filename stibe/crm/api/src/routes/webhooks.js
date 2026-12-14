@@ -1,9 +1,14 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText, sendMedia } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { retrieveKnowledgeBase } from "../rag.js"; import { routeLeadToCounselor } from "../routing.js"; import { recomputeLeadScore } from "../scoring.js";
 const r = Router();
 async function upsertLead(tid, { name, phone, email, source, extra = {} }) { phone = normPhone(phone); let l = phone && await one("SELECT * FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL ORDER BY created_at LIMIT 1", [tid, phone]);
   if (l) return { lead: l, created: false };
   l = await one("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,ad_set,form_name,custom_fields,external_id,last_activity_at,stage) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),COALESCE((SELECT slug FROM pipeline_stages WHERE tenant_id=$1 AND is_default LIMIT 1),'new_inquiry')) ON CONFLICT DO NOTHING RETURNING *", [tid, name || phone, phone, email, source, extra.campaign, extra.ad_set, extra.form_name, extra.custom_fields || {}, extra.external_id || null]);
-  if (l) await logActivity(tid, l.id, null, "lead_created", "Lead created via " + source); return { lead: l, created: true }; }
+  if (l) {
+    await logActivity(tid, l.id, null, "lead_created", "Lead created via " + source);
+    await routeLeadToCounselor(tid, l).catch(() => {});
+    await recomputeLeadScore(tid, l.id).catch(() => {});
+  }
+  return { lead: l, created: true }; }
 // ---- WhatsApp Cloud API ----
 r.get("/whatsapp", wrap(async (req, res) => { const ok = await one("SELECT 1 FROM whatsapp_connections WHERE verify_token=$1", [req.query["hub.verify_token"]]); ok && req.query["hub.mode"] === "subscribe" ? res.send(req.query["hub.challenge"]) : res.sendStatus(403); }));
 r.post("/whatsapp", wrap(async (req, res) => {
@@ -13,9 +18,46 @@ r.post("/whatsapp", wrap(async (req, res) => {
     for (const s of v.statuses || []) { await q("UPDATE whatsapp_messages SET status=$1 WHERE wa_message_id=$2", [s.status, s.id]); await q("UPDATE whatsapp_campaign_recipients SET status=$1, error_code=$3, error_text=$4, updated_at=now() WHERE wa_message_id=$2", [s.status, s.id, s.errors?.[0]?.code ? String(s.errors[0].code) : null, s.errors?.[0]?.title || null]); }
     for (const m of v.messages || []) { const from = "+" + m.from; const body = m.text?.body || m.button?.text || m.interactive?.button_reply?.title || `[${m.type}]`; const name = v.contacts?.[0]?.profile?.name;
       const { lead, created } = await upsertLead(tid, { name, phone: from, source: "whatsapp" }); await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,media_type) VALUES($1,$2,$3,'in',$4,$5,$6)", [tid, lead?.id, from, body, m.id, m.type === "text" ? null : m.type]);
-      if (lead) await logActivity(tid, lead.id, null, "whatsapp", "WhatsApp received", body);
-      const ar = await getSetting(tid, "wa_autoreply", {}); const paused = await one("SELECT 1 FROM wa_chat_pause WHERE tenant_id=$1 AND wa_number=$2 AND paused_until>now()", [tid, from]);
-      if (ar.enabled && !paused && (created || ar.always)) { try { const text = ar.ai ? await ai(tid, [{ role: "system", content: "Reply briefly and helpfully on behalf of the business. Business instructions: " + (ar.message || "") }, { role: "user", content: body }], { max: 250 }) : ar.message; if (text) { const id = await sendText(tid, from, text); await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,is_read) VALUES($1,$2,$3,'out',$4,$5,true)", [tid, lead?.id, from, text, id]); } } catch (err) { console.error("autoreply", err.message); } } } }
+      if (lead) { await logActivity(tid, lead.id, null, "whatsapp", "WhatsApp received", body); await recomputeLeadScore(tid, lead.id).catch(() => {}); }
+      const paused = await one("SELECT 1 FROM wa_chat_pause WHERE tenant_id=$1 AND wa_number=$2 AND paused_until>now()", [tid, from]);
+      let flowHandled = false;
+      if (!paused) {
+        let sess = await one("SELECT * FROM whatsapp_flow_sessions WHERE tenant_id=$1 AND wa_number=$2 AND completed=false ORDER BY updated_at DESC LIMIT 1", [tid, from]);
+        if (sess) {
+          const steps = await rows("SELECT * FROM whatsapp_flow_steps WHERE flow_id=$1 ORDER BY position ASC", [sess.flow_id]);
+          const curStep = steps[sess.step];
+          const nextAnswers = { ...(sess.answers || {}), ...(curStep?.field_key ? { [curStep.field_key]: body } : {}) };
+          const nextIdx = sess.step + 1;
+          if (lead && curStep?.field_key) await q("UPDATE leads SET custom_fields = COALESCE(custom_fields,'{}'::jsonb) || $1::jsonb WHERE id=$2", [JSON.stringify({ [curStep.field_key]: body }), lead.id]);
+          if (nextIdx < steps.length) {
+            const nStep = steps[nextIdx];
+            await q("UPDATE whatsapp_flow_sessions SET step=$1, answers=$2::jsonb, updated_at=now() WHERE id=$3", [nextIdx, JSON.stringify(nextAnswers), sess.id]);
+            const id = nStep.media_url ? await sendMedia(tid, from, { type: "document", url: nStep.media_url, caption: nStep.prompt }) : await sendText(tid, from, nStep.prompt);
+            await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,is_read) VALUES($1,$2,$3,'out',$4,$5,true)", [tid, lead?.id, from, nStep.prompt, id]);
+          } else {
+            await q("UPDATE whatsapp_flow_sessions SET step=$1, answers=$2::jsonb, completed=true, updated_at=now() WHERE id=$3", [nextIdx, JSON.stringify(nextAnswers), sess.id]);
+          }
+          flowHandled = true;
+        } else {
+          const flows = await rows("SELECT * FROM whatsapp_flows WHERE tenant_id=$1 AND active=true", [tid]);
+          const matched = flows.find((fl) => (!fl.trigger && created) || (fl.trigger && body.toLowerCase().includes(fl.trigger.toLowerCase())));
+          if (matched) {
+            const steps = await rows("SELECT * FROM whatsapp_flow_steps WHERE flow_id=$1 ORDER BY position ASC", [matched.id]);
+            if (steps.length) {
+              await q("INSERT INTO whatsapp_flow_sessions(tenant_id,flow_id,wa_number,step,answers,completed) VALUES($1,$2,$3,0,'{}'::jsonb,false)", [tid, matched.id, from]);
+              const s0 = steps[0];
+              const id = s0.media_url ? await sendMedia(tid, from, { type: "document", url: s0.media_url, caption: s0.prompt }) : await sendText(tid, from, s0.prompt);
+              await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,is_read) VALUES($1,$2,$3,'out',$4,$5,true)", [tid, lead?.id, from, s0.prompt, id]);
+              flowHandled = true;
+            }
+          }
+        }
+      }
+      const ar = await getSetting(tid, "wa_autoreply", {});
+      if (!flowHandled && ar.enabled && !paused && (created || ar.always)) { try {
+        const kb = ar.ai ? await retrieveKnowledgeBase(tid, body, 4).catch(() => []) : [];
+        const kbCtx = kb.length ? "\nReference Knowledge Base:\n" + kb.map((k) => `- ${k.title}: ${k.snippet}`).join("\n") : "";
+        const text = ar.ai ? await ai(tid, [{ role: "system", content: "Reply briefly and helpfully on behalf of the business. Use ONLY verified facts from instructions and Knowledge Base below. Business instructions: " + (ar.message || "") + kbCtx }, { role: "user", content: body }], { max: 250 }) : ar.message; if (text) { const id = await sendText(tid, from, text); await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,is_read) VALUES($1,$2,$3,'out',$4,$5,true)", [tid, lead?.id, from, text, id]); } } catch (err) { console.error("autoreply", err.message); } } } }
 }));
 // ---- Exotel call status callback (per tenant) ----
 r.all("/exotel/:tid", wrap(async (req, res) => { const b = { ...req.query, ...req.body }; const tid = req.params.tid; if (!(await one("SELECT 1 FROM tenants WHERE id=$1", [tid]))) return res.sendStatus(404);

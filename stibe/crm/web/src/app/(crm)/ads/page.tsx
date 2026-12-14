@@ -162,18 +162,66 @@ export default function Ads() {
       )}
       {t === "Autopilot" && auto.data && (
         <Card title="Ads Autopilot">
-          <label className="mb-3 flex items-center gap-2 text-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={auto.data.rule.enabled}
+                onChange={(e) =>
+                  api("/ads/autopilot", { method: "PUT", body: { enabled: e.target.checked, config: auto.data.rule.config } })
+                    .then(auto.reload)
+                    .catch((x) => setErr(x.message))
+                }
+              />
+              Enable autopilot (admin only)
+            </label>
+            <button
+              type="button"
+              className="btn btn-brand text-xs"
+              onClick={() => api("/ads/autopilot/run", { method: "POST" }).then(() => auto.reload()).catch((x) => setErr(x.message))}
+            >
+              Run now
+            </button>
+          </div>
+          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <input
-              type="checkbox"
-              checked={auto.data.rule.enabled}
+              type="number"
+              className="input text-xs"
+              placeholder="Max spend w/ 0 leads (₹)"
+              value={auto.data.rule.config?.max_spend_zero_leads ?? ""}
               onChange={(e) =>
-                api("/ads/autopilot", { method: "PUT", body: { enabled: e.target.checked, config: auto.data.rule.config } })
-                  .then(auto.reload)
-                  .catch((x) => setErr(x.message))
+                api("/ads/autopilot", {
+                  method: "PUT",
+                  body: { enabled: auto.data.rule.enabled, config: { ...(auto.data.rule.config || {}), max_spend_zero_leads: Number(e.target.value) || 0 } },
+                }).then(auto.reload)
               }
             />
-            Enable autopilot (admin only)
-          </label>
+            <input
+              type="number"
+              className="input text-xs"
+              placeholder="Max CPR threshold (₹)"
+              value={auto.data.rule.config?.max_cpr ?? ""}
+              onChange={(e) =>
+                api("/ads/autopilot", {
+                  method: "PUT",
+                  body: { enabled: auto.data.rule.enabled, config: { ...(auto.data.rule.config || {}), max_cpr: Number(e.target.value) || 0 } },
+                }).then(auto.reload)
+              }
+            />
+            <label className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs">
+              <input
+                type="checkbox"
+                checked={Boolean(auto.data.rule.config?.auto_pause)}
+                onChange={(e) =>
+                  api("/ads/autopilot", {
+                    method: "PUT",
+                    body: { enabled: auto.data.rule.enabled, config: { ...(auto.data.rule.config || {}), auto_pause: e.target.checked } },
+                  }).then(auto.reload)
+                }
+              />
+              Auto-pause underperforming ad sets
+            </label>
+          </div>
           <Table cols={["When", "Action"]} empty="No autopilot events." rows={auto.data.events.map((e: any) => [fdate(e.created_at), e.action])} />
         </Card>
       )}

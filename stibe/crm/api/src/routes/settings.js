@@ -1,4 +1,4 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js"; import { syncGoogleSheet } from "../integrations/google.js";
 const r = Router(); const adm = need("admin", "sub_admin");
 r.get("/general", wrap(async (req, res) => { const t = await one("SELECT company_name,slug,plan,created_at FROM tenants WHERE id=$1", [req.user.tid]); res.json({ company_name: t.company_name, timezone: "Asia/Kolkata", currency: "INR", date_format: "DD/MM/YYYY", ...(await getSetting(req.user.tid, "general")), plan: t.plan, workspace: t.slug, created_at: t.created_at }); }));
 r.put("/general", adm, wrap(async (req, res) => { const { company_name, ...rest } = req.body; if (company_name) await q("UPDATE tenants SET company_name=$1 WHERE id=$2", [company_name, req.user.tid]); await setSetting(req.user.tid, "general", rest); res.json({ ok: true }); }));
@@ -54,5 +54,43 @@ r.put("/dial-policy", adm, wrap(async (req, res) => {
   await setSetting(req.user.tid, "dial_policy", next);
   await audit(req, "settings.dial_policy", "dial_policy", req.user.tid);
   res.json(next);
+}));
+r.get("/routing", wrap(async (req, res) => {
+  const rules = await rows("SELECT m.*, u.full_name user_name FROM agent_source_mappings m LEFT JOIN users u ON u.id=m.user_id WHERE m.tenant_id=$1 ORDER BY m.priority ASC, m.created_at ASC", [req.user.tid]);
+  const config = await getSetting(req.user.tid, "lead_routing", { auto_round_robin: false, roles: ["agent", "manager"] });
+  res.json({ rules, config });
+}));
+r.post("/routing", adm, wrap(async (req, res) => {
+  const { user_id, campaign = null, ad_set = null, form_name = null, source = null, priority = 10 } = req.body || {};
+  if (!user_id) throw bad("user_id required");
+  const rule = await one(
+    "INSERT INTO agent_source_mappings(tenant_id, user_id, campaign, ad_set, form_name, source, priority) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+    [req.user.tid, user_id, campaign || null, ad_set || null, form_name || null, source || null, Number(priority) || 10]
+  );
+  res.status(201).json(rule);
+}));
+r.delete("/routing/:id", adm, wrap(async (req, res) => {
+  await q("DELETE FROM agent_source_mappings WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]);
+  res.json({ ok: true });
+}));
+r.put("/routing/config", adm, wrap(async (req, res) => {
+  const next = { auto_round_robin: Boolean(req.body?.auto_round_robin), roles: Array.isArray(req.body?.roles) && req.body.roles.length ? req.body.roles : ["agent", "manager"] };
+  await setSetting(req.user.tid, "lead_routing", next);
+  res.json(next);
+}));
+r.get("/automation", wrap(async (req, res) => res.json(await getSetting(req.user.tid, "automation", { inactive_nudge_enabled: false, inactive_hours: 72, auto_transcribe_calls: false }))));
+r.put("/automation", adm, wrap(async (req, res) => {
+  const next = { inactive_nudge_enabled: Boolean(req.body?.inactive_nudge_enabled), inactive_hours: Math.max(1, Number(req.body?.inactive_hours || 72)), auto_transcribe_calls: Boolean(req.body?.auto_transcribe_calls) };
+  await setSetting(req.user.tid, "automation", next);
+  res.json(next);
+}));
+r.get("/google-sheets/status", wrap(async (req, res) => {
+  const conn = await one("SELECT id, sheet_id, tab, last_sync_at, last_pushed_at FROM google_sheets_connections WHERE tenant_id=$1 LIMIT 1", [req.user.tid]);
+  const logs = await rows("SELECT * FROM google_sheets_import_log WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 10", [req.user.tid]);
+  res.json({ connection: conn || null, logs });
+}));
+r.post("/google-sheets/sync", adm, wrap(async (req, res) => {
+  const out = await syncGoogleSheet(req.user.tid, { direction: req.body?.direction || "both", tab: req.body?.tab || "Sheet1" });
+  res.json(out);
 }));
 export default r;

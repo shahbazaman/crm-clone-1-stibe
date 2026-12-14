@@ -4,26 +4,31 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, GripVertical, Plus, Search, Trash2, CheckCircle2, RefreshCw } from "lucide-react";
 import { PageHeader, Card, Field, ErrorBox, Table, Loading, Kpi, PasswordInput } from "@/components/ui";
+import { KnowledgeBasePanel, LeadRoutingPanel, WhatsAppFlowsPanel, AutomationsPanel, GoogleSyncPanel } from "@/components/SettingsExtras";
 import { useApi, api, fdate } from "@/lib/api";
 import { playSound } from "@/lib/sound";
 
 const GROUPS: Record<string, string[]> = {
-  Workspace: ["General", "Work activity"],
-  "Leads & Pipeline": ["Pipeline Stages", "Lead Columns", "Lead Sources", "Tags"],
+  Workspace: ["General", "Work activity", "Automations"],
+  "Leads & Pipeline": ["Pipeline Stages", "Lead Routing", "Lead Columns", "Lead Sources", "Tags"],
   Marketing: ["Campaign Categories", "Region Rules"],
-  WhatsApp: ["WhatsApp Connections", "Auto-Reply & AI"],
-  Integrations: ["Facebook / Meta", "Meta CAPI", "Exotel", "Browser WebRTC", "Android Call Sync", "AI keys", "Web Forms", "Google Sheets"],
+  WhatsApp: ["WhatsApp Connections", "WhatsApp Flows", "Auto-Reply & AI"],
+  Integrations: ["Knowledge Base (RAG)", "Facebook / Meta", "Meta CAPI", "Exotel", "Browser WebRTC", "Android Call Sync", "AI keys", "Web Forms", "Google Sheets", "Google Calendar"],
   "Team & Access": ["Team Members"],
   System: ["Activity Log"],
 };
 
 const STAGE_SUBTITLES: Record<string, string> = {
   "Pipeline Stages": "Kanban columns & stage groups",
+  "Lead Routing": "Round-robin & campaign assignment rules",
+  "Knowledge Base (RAG)": "Upload FAQs, brochures & pricing for Enceladus + WhatsApp AI",
+  "WhatsApp Flows": "Keyword & multi-step interactive customer drip flows",
+  Automations: "Inactive lead nudges & automatic call Whisper transcription",
   "Facebook / Meta": "Lead sync & ad accounts",
   "WhatsApp Connections": "Connected business numbers & webhook",
   "Auto-Reply & AI": "Greeting messages & AI agent behavior",
   "Browser WebRTC": "Headset & mic calling inside Chrome via SIP/WSS or Exotel/Twilio Voice",
-  "Android Call Sync": "Internal SIM call ingestion, Cloudflare R2 audio uploads & AI transcript hook",
+  "Android Call Sync": "Internal SIM call ingestion, Neon/R2 audio uploads & AI transcript hook",
 };
 
 const STAGE_PRESET_COLORS = [
@@ -541,6 +546,30 @@ function General() {
       <Field label="Company name">
         <input className="input" value={f.company_name || ""} onChange={(e) => setF({ ...f, company_name: e.target.value })} />
       </Field>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field label="Timezone">
+          <select className="input" value={f.timezone || "Asia/Kolkata"} onChange={(e) => setF({ ...f, timezone: e.target.value })}>
+            <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+            <option value="Asia/Dubai">Asia/Dubai (GST)</option>
+            <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
+            <option value="UTC">UTC</option>
+          </select>
+        </Field>
+        <Field label="Currency">
+          <select className="input" value={f.currency || "INR"} onChange={(e) => setF({ ...f, currency: e.target.value })}>
+            <option value="INR">INR (₹)</option>
+            <option value="USD">USD ($)</option>
+            <option value="AED">AED</option>
+          </select>
+        </Field>
+        <Field label="Date Format">
+          <select className="input" value={f.date_format || "DD/MM/YYYY"} onChange={(e) => setF({ ...f, date_format: e.target.value })}>
+            <option value="DD/MM/YYYY">DD/MM/YYYY</option>
+            <option value="MM/DD/YYYY">MM/DD/YYYY</option>
+            <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+          </select>
+        </Field>
+      </div>
       <Save onSave={() => api("/settings/general", { method: "PUT", body: f })} />
       <h4 className="mt-6 mb-2 text-sm font-semibold">Change my password</h4>
       <div className="flex flex-wrap gap-2">
@@ -564,7 +593,11 @@ function General() {
 
 function Panel({ p }: { p: string }) {
   if (p === "General") return <General />;
+  if (p === "Automations") return <AutomationsPanel />;
   if (p === "Pipeline Stages") return <Stages />;
+  if (p === "Lead Routing") return <LeadRoutingPanel />;
+  if (p === "Knowledge Base (RAG)") return <KnowledgeBasePanel />;
+  if (p === "WhatsApp Flows") return <WhatsAppFlowsPanel />;
   if (p === "Facebook / Meta") return <Meta />;
   if (p === "WhatsApp Connections" || p === "Auto-Reply & AI") return <WA />;
   if (p === "Lead Sources") return <List path="sources" cols={["Slug", "Label"]} fields={[["slug", "slug (e.g. referral)"], ["label", "Label"]]} />;
@@ -610,17 +643,8 @@ function Panel({ p }: { p: string }) {
         ]}
       />
     );
-  if (p === "Google Sheets")
-    return (
-      <Integration
-        provider="google_sheets"
-        note="Google Sheets lead sync — enter the service-account JSON and sheet ID."
-        fields={[
-          ["sheet_id", "Sheet ID"],
-          ["service_account_json", "Service account JSON"],
-        ]}
-      />
-    );
+  if (p === "Google Sheets") return <GoogleSyncPanel mode="sheets" />;
+  if (p === "Google Calendar") return <GoogleSyncPanel mode="calendar" />;
   if (p === "Team Members") return <Link href="/team" className="btn btn-brand">Open Team</Link>;
   if (p === "Activity Log") return <LogPanel />;
   if (p === "Web Forms") return <Forms />;
@@ -950,7 +974,7 @@ function AndroidSyncPanel() {
       <div className="space-y-2 rounded-2xl border border-border bg-card p-4">
         <div className="font-bold text-foreground">Android App API Contract</div>
         <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
-          PUT /api/mobile/fcm-token · GET /api/mobile/commands/pending · GET /api/mobile/commands/:id · POST /api/mobile/commands/:id/ack · POST /api/mobile/sync/init
+          PUT /api/mobile/fcm-token · GET /api/mobile/commands/pending · GET /api/mobile/commands/:id · POST /api/mobile/commands/:id/ack · POST /api/mobile/upload-url · POST /api/mobile/sync/init
         </code>
         <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
           POST /api/v1/crm/calls/upload-url · POST /api/v1/crm/calls/mobile-ingest · POST /api/v1/crm/calls/:id/analyze

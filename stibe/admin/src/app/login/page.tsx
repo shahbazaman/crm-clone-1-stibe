@@ -41,7 +41,7 @@ export default function L() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
         <div className="mt-4">
-          <InstallAppButton appName="Stibe Admin" />
+          <InstallAppButton appName="Naume Admin" />
         </div>
       </form>
     </div>

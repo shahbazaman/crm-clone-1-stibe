@@ -4,8 +4,9 @@ import { rateLimit } from "express-rate-limit";
 import { q, one, rows, wrap, bad, audit, range, logActivity, toCsv, normPhone, getIntegration, getSetting } from "../util.js";
 import { isManager } from "../auth.js";
 import { clickToCall, countryGroup } from "../integrations/exotel.js";
-import { ai } from "../integrations/ai.js";
+import { ai, transcribeAudio } from "../integrations/ai.js";
 import { isR2Configured, createUploadPresignedUrl, getR2ObjectStream } from "../storage.js";
+import { recomputeLeadScore } from "../scoring.js";
 import { enqueueJob } from "../redis.js";
 import { sendDialPush } from "../integrations/pushService.js";
 import {
@@ -615,6 +616,7 @@ r.post(
       if (outcome !== "connected" && direction === "inbound") {
         await q("UPDATE leads SET stage='missed_call' WHERE id=$1 AND stage='new_inquiry'", [lead.id]);
       }
+      await recomputeLeadScore(req.user.tid, lead.id);
     }
 
     let queued = false;
@@ -624,6 +626,13 @@ r.post(
         tenantId: req.user.tid,
         transcript,
       });
+    } else if (!transcript && (recording_key || recording_url)) {
+      const autoCfg = await getSetting(req.user.tid, "automation", {});
+      if (autoCfg.auto_transcribe_calls) {
+        const qStt = await enqueueJob("call-analysis", "transcribe-call", { callId: callRow.id, tenantId: req.user.tid, autoTranscribe: true });
+        if (!qStt) autoTranscribeAndScoreCall(req.user.tid, callRow.id, { score: true }).catch(() => {});
+        queued = true;
+      }
     }
 
     res.status(201).json({
@@ -747,6 +756,76 @@ r.post(
       [req.user.tid, c.agent_id, c.id, a.score, a.conversion_pct, a.sentiment, JSON.stringify(a.strengths || []), JSON.stringify(a.objections || [])]
     );
     res.json(a);
+  })
+);
+
+/** Download audio from S3/Neon Storage or URL, transcribe via Whisper, and optionally run AI coaching score. */
+export async function autoTranscribeAndScoreCall(tid, callId, { score = true } = {}) {
+  const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tid]);
+  if (!c) throw bad("Call not found", 404);
+  if (!c.recording_key && !c.recording_url) throw bad("No audio recording attached to this call", 400);
+
+  let buffer, filename = "call.m4a", mimeType = "audio/mp4";
+  if (c.recording_key && isR2Configured()) {
+    const obj = await getR2ObjectStream(c.recording_key);
+    if (!obj?.stream) throw bad("Recording object not found in storage", 404);
+    mimeType = obj.contentType || mimeType;
+    filename = c.recording_key.split("/").pop() || filename;
+    if (typeof obj.stream.transformToByteArray === "function") {
+      buffer = Buffer.from(await obj.stream.transformToByteArray());
+    } else {
+      const chunks = [];
+      for await (const ch of obj.stream) chunks.push(ch);
+      buffer = Buffer.concat(chunks);
+    }
+  } else if (c.recording_url) {
+    const x = await getIntegration(tid, "exotel");
+    const u = await fetch(c.recording_url, {
+      headers: x.api_key ? { Authorization: "Basic " + Buffer.from(`${x.api_key}:${x.api_token}`).toString("base64") } : {},
+    });
+    if (!u.ok) throw bad("Failed to download call audio", 502);
+    mimeType = u.headers.get("content-type") || mimeType;
+    buffer = Buffer.from(await u.arrayBuffer());
+  } else {
+    throw bad("Object storage is not configured", 412);
+  }
+
+  const stt = await transcribeAudio(tid, { buffer, filename, mimeType });
+  await q(
+    "UPDATE exotel_call_logs SET transcript=$1, analysis_status=CASE WHEN analysis_status='none' THEN 'transcribed' ELSE analysis_status END WHERE id=$2",
+    [stt.text, c.id]
+  );
+
+  let analysis = null;
+  if (score && stt.text) {
+    const out = await ai(
+      tid,
+      [
+        {
+          role: "system",
+          content:
+            'You coach sales counselors. Return JSON: {"score":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
+        },
+        { role: "user", content: stt.text },
+      ],
+      { json: true }
+    );
+    analysis = JSON.parse(out);
+    await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [analysis, c.id]);
+    await q(
+      "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+      [tid, c.agent_id, c.id, analysis.score, analysis.conversion_pct, analysis.sentiment, JSON.stringify(analysis.strengths || []), JSON.stringify(analysis.objections || [])]
+    );
+  }
+
+  return { ok: true, id: c.id, provider: stt.provider, transcript: stt.text, analysis };
+}
+
+r.post(
+  "/:id/transcribe",
+  wrap(async (req, res) => {
+    const resObj = await autoTranscribeAndScoreCall(req.user.tid, req.params.id, { score: req.body?.score !== false });
+    res.json(resObj);
   })
 );
 

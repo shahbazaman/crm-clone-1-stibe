@@ -78,7 +78,26 @@ export default function Forecast() {
           )}
         </Card>
 
-        <Card idx={3} title="Revenue Trend (Admissions)" className="lg:col-span-2">
+        <Card idx={3} title="Won vs Lost Trend">
+          {(d.wonLostTrend || []).length ? (
+            <div className="h-64">
+              <ResponsiveContainer>
+                <BarChart data={d.wonLostTrend}>
+                  <XAxis dataKey="m" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="won" name="Won" fill="#16a34a" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="lost" name="Lost" fill="#ef4444" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="py-16 text-center text-sm text-muted">Won/lost monthly history appears as leads close.</p>
+          )}
+        </Card>
+
+        <Card idx={4} title="Revenue Trend (Admissions)">
           {d.trend.length ? (
             <div className="h-64">
               <ResponsiveContainer>

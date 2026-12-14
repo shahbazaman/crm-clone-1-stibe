@@ -14,6 +14,8 @@ import {
 } from "../dialPolicy.js";
 import { countryGroup } from "../integrations/exotel.js";
 import { isR2Configured, createUploadPresignedUrl } from "../storage.js";
+import { recomputeLeadScore } from "../scoring.js";
+import { enqueueJob } from "../redis.js";
 
 const r = Router();
 
@@ -526,6 +528,21 @@ r.post(
         outcome: b.outcome || "connected",
         call_command_id: matchedCmd?.id || null,
       });
+      await recomputeLeadScore(tid, lead.id);
+    }
+
+    if (!b.transcript && (b.recording_key || b.recording_url)) {
+      const autoCfg = await getSetting(tid, "automation", {});
+      if (autoCfg.auto_transcribe_calls) {
+        const queued = await enqueueJob("call-analysis", "transcribe-call", {
+          callId: callRow.id,
+          tenantId: tid,
+          autoTranscribe: true,
+        });
+        if (!queued) {
+          import("./calls.js").then((m) => m.autoTranscribeAndScoreCall(tid, callRow.id, { score: true }).catch(() => {}));
+        }
+      }
     }
 
     res.status(201).json({

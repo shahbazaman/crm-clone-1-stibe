@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { PageHeader, Modal, Field, Card } from "@/components/ui";
 import { useApi, api, download, fdate } from "@/lib/api";
-import { Download, Plus, Check, Clock, X } from "lucide-react";
+import { Download, Plus, Check, Clock, X, RefreshCw } from "lucide-react";
 
 export default function Cal() {
   const [month, setMonth] = useState(() => {
@@ -14,6 +14,7 @@ export default function Cal() {
   const [kind, setKind] = useState("tasks");
   const [add, setAdd] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const [syncMsg, setSyncMsg] = useState("");
 
   const pad = (n: number) => String(n).padStart(2, "0");
   const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -48,8 +49,23 @@ export default function Cal() {
               <option value="tasks">Tasks</option>
               <option value="activity">Activity log</option>
             </select>
-            <button className="btn btn-ghost" onClick={() => download("/reminders/calendar/export.ics", "stibe-calendar.ics")}>
+            <button className="btn btn-ghost" onClick={() => download("/reminders/calendar/export.ics", "naume-calendar.ics")}>
               <Download size={14} /> Export iCal
+            </button>
+            <button
+              className="btn btn-ghost"
+              onClick={async () => {
+                setSyncMsg("Syncing…");
+                try {
+                  const r = await api("/reminders/calendar/sync", { method: "POST" });
+                  setSyncMsg(`Synced (${r.pushed} pushed, ${r.pulled} pulled)`);
+                  ev.reload();
+                } catch (e: any) {
+                  setSyncMsg(e.message);
+                }
+              }}
+            >
+              <RefreshCw size={14} /> Sync Google
             </button>
             <button className="btn btn-brand" onClick={() => setAdd(ymd(selectedDay))}>
               <Plus size={14} /> Add event
@@ -57,6 +73,7 @@ export default function Cal() {
           </>
         }
       />
+      {syncMsg && <p className="text-xs text-muted">{syncMsg}</p>}
 
       <div className="grid gap-4 lg:grid-cols-3">
         {/* Calendar Board */}

@@ -15,18 +15,18 @@ import { api, useApi, token } from "@/lib/api";
 import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
 
 const NAV = [
-  ["/overview", "Dashboard", House],
-  ["/dashboard", "Marketing", LayoutDashboard],
-  ["/ads", "Ads Manager", Target],
-  ["/sales-dashboard", "Sales", TrendingUp],
-  ["/leads", "Leads", Users],
-  ["/messages", "Messages", MessageSquare],
-  ["/pipeline", "Pipeline", Kanban],
-  ["/calendar", "Calendar", CalendarDays],
-  ["/reminders", "Tasks", SquareCheckBig],
-  ["/reports", "Reports", BarChart3],
-  ["/forecast", "Forecast", TrendingUp],
-  ["/fee-payments", "Payments", IndianRupee],
+  ["/overview", "Dashboard", House, null, null],
+  ["/dashboard", "Marketing", LayoutDashboard, ["admin", "sub_admin", "manager"], null],
+  ["/ads", "Ads Manager", Target, ["admin", "sub_admin", "manager"], "ads_manager"],
+  ["/sales-dashboard", "Sales", TrendingUp, ["admin", "sub_admin", "manager"], null],
+  ["/leads", "Leads", Users, null, "leads"],
+  ["/messages", "Messages", MessageSquare, null, "whatsapp"],
+  ["/pipeline", "Pipeline", Kanban, null, "pipeline"],
+  ["/calendar", "Calendar", CalendarDays, null, "calendar"],
+  ["/reminders", "Tasks", SquareCheckBig, null, "reminders"],
+  ["/reports", "Reports", BarChart3, ["admin", "sub_admin", "manager"], "reports"],
+  ["/forecast", "Forecast", TrendingUp, ["admin", "sub_admin", "manager"], "forecasting"],
+  ["/fee-payments", "Payments", IndianRupee, null, "fee_payment"],
 ] as const;
 
 const EXTRA_ROUTES: [string, string][] = [
@@ -270,7 +270,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 title="Expand sidebar"
                 className="group flex h-11 w-11 items-center justify-center rounded-full bg-subtle ring-1 ring-border transition-all hover:scale-105 hover:ring-brand/40 active:scale-95"
               >
-                <img src="/icon.png" alt="Stibe" width={26} height={26} className="rounded-lg object-contain" />
+                <img src="/icon.png" alt="Naume" width={26} height={26} className="rounded-lg object-contain" />
               </button>
             ) : (
               <>
@@ -295,15 +295,19 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           )}
 
           <nav aria-label="Workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
-            {NAV.map(([h, l, I]) => renderNavLink(h, l, I, collapsed))}
+            {NAV.filter(([, , , roles, feat]) => {
+              if (roles && u?.role && !(roles as readonly string[]).includes(u.role)) return false;
+              if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) return false;
+              return true;
+            }).map(([h, l, I]) => renderNavLink(h, l, I, collapsed))}
           </nav>
 
           <div className="shrink-0 space-y-1.5 border-t border-border/70 px-2.5 py-2.5">
             {renderNavLink("/trash", "Trash", Trash2, collapsed)}
-            {!collapsed && <InstallAppButton appName="Stibe CRM" />}
+            {!collapsed && <InstallAppButton appName="Naume CRM" />}
             <div className="flex justify-center pt-0.5">
               <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[10px] font-semibold text-muted">
-                {collapsed ? "v0.1" : "Powered by Stibe v0.1"}
+                {collapsed ? "v0.1" : "Powered by Naume v0.1"}
               </span>
             </div>
           </div>
@@ -335,11 +339,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <nav aria-label="Mobile workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-1">
-              {NAV.map(([h, l, I]) => renderNavLink(h, l, I, false))}
+              {NAV.filter(([, , , roles, feat]) => {
+                if (roles && u?.role && !(roles as readonly string[]).includes(u.role)) return false;
+                if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) return false;
+                return true;
+              }).map(([h, l, I]) => renderNavLink(h, l, I, false))}
               {renderNavLink("/trash", "Trash", Trash2, false)}
             </nav>
             <div className="mt-2 space-y-2 border-t border-border pt-3">
-              <InstallAppButton appName="Stibe CRM" />
+              <InstallAppButton appName="Naume CRM" />
               <div className="flex items-center justify-between px-1 pt-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand text-xs font-bold text-cream">
@@ -393,7 +401,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </button>
 
           <div className="md:hidden">
-            <InstallAppButton appName="Stibe CRM" compact />
+            <InstallAppButton appName="Naume CRM" compact />
           </div>
 
           {u?.plan === "premium" && (

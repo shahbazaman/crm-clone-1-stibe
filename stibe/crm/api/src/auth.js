@@ -20,7 +20,7 @@ export const login = wrap(async (req, res) => {
 export const forgot = wrap(async (req, res) => {
   const u = await one("SELECT id FROM users WHERE lower(email)=lower($1)", [req.body?.email || ""]);
   if (u) { const raw = crypto.randomBytes(24).toString("hex"); await q("INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')", [crypto.createHash("sha256").update(raw).digest("hex"), u.id]);
-    const { sendMail } = await import("./integrations/mail.js"); await sendMail(req.body.email, "Reset your Stibe password", `Reset link: ${process.env.APP_URL || "http://localhost:3000"}/reset-password?token=${raw}`).catch((e) => console.error("mail", e.message)); }
+    const { sendMail } = await import("./integrations/mail.js"); await sendMail(req.body.email, "Reset your Naume password", `Reset link: ${process.env.APP_URL || "http://localhost:3000"}/reset-password?token=${raw}`).catch((e) => console.error("mail", e.message)); }
   res.json({ ok: true }); // never reveal whether the email exists
 });
 export const reset = wrap(async (req, res) => {

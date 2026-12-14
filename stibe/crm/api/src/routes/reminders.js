@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, audit, logActivity, range } from "../util.js"; import { isManager } from "../auth.js";
+import { Router } from "express"; import { q, one, rows, wrap, bad, audit, logActivity, range } from "../util.js"; import { isManager } from "../auth.js"; import { syncGoogleCalendar, saveGoogleCalendarConnection } from "../integrations/google.js";
 const r = Router();
 function filt(req) { const p = [req.user.tid], w = ["r.tenant_id=$1"], f = req.query; const add = (s, v) => { p.push(v); w.push(s.replaceAll("?", "$" + p.length)); };
   if (!isManager(req.user)) add("r.assigned_to=?", req.user.uid); else if (f.assigned) add("r.assigned_to=?", f.assigned);
@@ -18,6 +18,18 @@ r.patch("/:id", wrap(async (req, res) => { const b = req.body; const m = { compl
 r.get("/calendar/events", wrap(async (req, res) => { const [a, b] = range(req); const kind = req.query.kind || "tasks";
   const t = await rows("SELECT r.id,r.title,r.type,r.status,r.due_at at,l.name lead_name,'task' kind FROM reminders r LEFT JOIN leads l ON l.id=r.lead_id WHERE r.tenant_id=$1 AND r.due_at>=$2 AND r.due_at<$3 ORDER BY r.due_at", [req.user.tid, a, b]);
   const act = kind === "activity" ? await rows("SELECT id,type,title,created_at at,'activity' kind FROM activities WHERE tenant_id=$1 AND created_at>=$2 AND created_at<$3 ORDER BY created_at LIMIT 500", [req.user.tid, a, b]) : []; res.json(kind === "activity" ? act : t); }));
+r.get("/calendar/sync-status", wrap(async (req, res) => {
+  const conn = await one("SELECT id, email, calendar_id, sync_enabled, last_sync_at FROM google_calendar_connections WHERE tenant_id=$1 AND (user_id=$2 OR user_id IS NULL) LIMIT 1", [req.user.tid, req.user.uid]);
+  res.json({ connected: Boolean(conn), connection: conn || null });
+}));
+r.put("/calendar/connect", wrap(async (req, res) => {
+  const saved = await saveGoogleCalendarConnection(req.user.tid, req.user.uid, req.body || {});
+  res.json({ ok: true, connection: saved });
+}));
+r.post("/calendar/sync", wrap(async (req, res) => {
+  const out = await syncGoogleCalendar(req.user.tid, req.user.uid);
+  res.json(out);
+}));
 r.get("/calendar/export.ics", wrap(async (req, res) => { const d = await rows("SELECT id,title,description,due_at FROM reminders WHERE tenant_id=$1 AND status<>'cancelled'", [req.user.tid]); const f = (x) => new Date(x).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
-  res.type("text/calendar").send(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Stibe CRM//Calendar//EN", ...d.flatMap((e) => ["BEGIN:VEVENT", `UID:reminder-${e.id}@stibe-crm`, `DTSTAMP:${f(new Date())}`, `DTSTART:${f(e.due_at)}`, `SUMMARY:${e.title}`, `DESCRIPTION:${(e.description || "").replace(/\n/g, "\\n")}`, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n")); }));
+  res.type("text/calendar").send(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Naume CRM//Calendar//EN", ...d.flatMap((e) => ["BEGIN:VEVENT", `UID:reminder-${e.id}@naume-crm`, `DTSTAMP:${f(new Date())}`, `DTSTART:${f(e.due_at)}`, `SUMMARY:${e.title}`, `DESCRIPTION:${(e.description || "").replace(/\n/g, "\\n")}`, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n")); }));
 export default r;

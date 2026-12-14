@@ -1,9 +1,9 @@
 import "./globals.css";
 export const metadata = {
-  title: "Stibe Admin",
-  description: "Stibe platform administration",
+  title: "Naume Admin",
+  description: "Naume platform administration",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, statusBarStyle: "default", title: "Stibe Admin" },
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Naume Admin" },
 };
 export default function Root({ children }: { children: React.ReactNode }) {
   return (

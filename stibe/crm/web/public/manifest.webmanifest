@@ -1,6 +1,6 @@
 {
-  "name": "Stibe CRM",
-  "short_name": "Stibe CRM",
+  "name": "Naume CRM",
+  "short_name": "Naume CRM",
   "description": "Multi-tenant sales & admissions CRM workspace",
   "start_url": "/overview",
   "display": "standalone",

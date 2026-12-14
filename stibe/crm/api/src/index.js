@@ -3,7 +3,7 @@ import { auth, login, forgot, reset } from "./auth.js"; import { pool } from "./
 import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.js"; import reminders from "./routes/reminders.js"; import calls from "./routes/calls.js"; import whatsapp from "./routes/whatsapp.js";
 import promotions from "./routes/promotions.js"; import payments from "./routes/payments.js"; import trash from "./routes/trash.js"; import team from "./routes/team.js"; import settings from "./routes/settings.js";
 import reports from "./routes/reports.js"; import dashboards from "./routes/dashboards.js"; import ads from "./routes/ads.js"; import webhooks, { publicForms } from "./routes/webhooks.js"; import { search, notif, work, enc, profile } from "./routes/misc.js";
-import mobile from "./routes/mobile.js"; import devices from "./routes/devices.js"; import { validatePushEnv } from "./integrations/pushService.js";
+import mobile from "./routes/mobile.js"; import devices from "./routes/devices.js"; import knowledge from "./routes/knowledge.js"; import { validatePushEnv } from "./integrations/pushService.js"; import { startInProcessScheduler } from "./scheduler.js";
 export const app = express(); app.set("trust proxy", 1);
 validatePushEnv();
 getRedis();
@@ -19,6 +19,6 @@ const v = express.Router(); v.use("/auth", authLimiter); v.post("/auth/login", l
 v.use(auth);
 v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/devices", devices); v.use("/whatsapp", whatsapp); v.use("/promotions", promotions); v.use("/payments", payments);
 v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.use("/reports", reports); v.use("/dashboards", dashboards); v.use("/ads", ads);
-v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/enceladus", enc); v.use("/me", profile);
+v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/enceladus", enc); v.use("/me", profile); v.use("/knowledge", knowledge);
 app.use("/api/v1/crm", v); app.use((_q, res) => res.status(404).json({ error: "Not found" }));
-if (process.argv[1]?.endsWith("index.js")) { const port = process.env.PORT || 4000; app.listen(port, () => console.log("Stibe CRM API on :" + port)); }
+if (process.argv[1]?.endsWith("index.js")) { const port = process.env.PORT || 4000; startInProcessScheduler(); app.listen(port, () => console.log("Naume CRM API on :" + port)); }

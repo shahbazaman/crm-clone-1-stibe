@@ -104,5 +104,41 @@ ok("dial audit masks phone number", dialAudits.length >= 1 && !JSON.stringify(di
 r = await call("DELETE", A + `/devices/${devId}`); ok("revoke device", r.s === 200);
 r = await callAs("Device " + devTok, "GET", "/api/mobile/me"); ok("revoked device → 401", r.s === 401);
 
+// RAG Knowledge Base
+r = await call("POST", A + "/knowledge", { title: "Fee Policy 2026", category: "policies", content: "Plus Two Tuition Fee is ₹24,000 per year with 2 easy instalments. Scholarship up to 20% for 90% CBSE students." }); ok("kb document ingest", r.s === 201 && r.j.chunk_count >= 1, r.j); const kbId = r.j.id;
+r = await call("GET", A + "/knowledge"); ok("kb list docs", r.s === 200 && r.j.some((x) => x.id === kbId), r.j);
+r = await call("POST", A + "/knowledge/search", { query: "tuition fee scholarship" }); ok("kb hybrid search", r.s === 200 && r.j.results.length >= 1 && r.j.results[0].title === "Fee Policy 2026", r.j);
+if (hasPlatAi) {
+  r = await call("POST", A + "/enceladus/chat", { message: "What is our Plus Two tuition fee scholarship policy?" });
+  ok("enceladus RAG returns sources", r.s === 200 && Array.isArray(r.j.sources) && r.j.sources.length >= 1, r.j);
+}
+r = await call("DELETE", A + `/knowledge/${kbId}`); ok("kb delete doc", r.s === 200);
+
+// Automated Lead Routing & Scoring & Duplicate Check
+r = await call("PUT", A + "/settings/routing/config", { auto_round_robin: true, roles: ["agent"] }); ok("enable round-robin routing", r.s === 200 && r.j.auto_round_robin === true, r.j);
+r = await call("POST", A + "/settings/routing", { user_id: agId, campaign: "Winter Drive", source: "facebook", priority: 1 }); ok("add routing rule", r.s === 201 && r.j.id, r.j); const routeId = r.j.id;
+r = await call("POST", A + "/leads", { name: "Routed Lead", phone: "+919876500111", source: "facebook", campaign: "Winter Drive" }); ok("lead auto-assigned by routing rule", r.s === 201 && r.j.assigned_to === agId && r.j.score > 0, r.j);
+r = await call("GET", A + "/leads/check-duplicate?phone=9876500111"); ok("duplicate phone check true", r.s === 200 && r.j.duplicate === true && r.j.matches.length >= 1, r.j);
+r = await call("GET", A + "/leads/check-duplicate?phone=9999999999"); ok("duplicate phone check false", r.s === 200 && r.j.duplicate === false, r.j);
+r = await call("POST", A + "/leads/recompute-scores"); ok("recompute lead scores", r.s === 200 && r.j.updated >= 1, r.j);
+await call("DELETE", A + `/settings/routing/${routeId}`);
+
+// WhatsApp Flows, Media & Scheduled Broadcasts
+r = await call("POST", A + "/whatsapp/flows", { name: "Demo Flow", trigger: "fees", steps: [{ prompt: "Which class?", field_key: "class_grade" }] }); ok("create whatsapp flow", r.s === 201 && r.j.steps?.length === 1, r.j); const flowId = r.j.id;
+r = await call("GET", A + "/whatsapp/flows"); ok("list whatsapp flows", r.s === 200 && r.j.some((x) => x.id === flowId), r.j);
+r = await call("PATCH", A + `/whatsapp/flows/${flowId}`, { active: false }); ok("toggle whatsapp flow", r.s === 200 && r.j.active === false, r.j);
+r = await call("DELETE", A + `/whatsapp/flows/${flowId}`); ok("delete whatsapp flow", r.s === 200);
+r = await call("POST", A + "/whatsapp/send-media", { to: "+919876500001", type: "document", url: "https://example.com/a.pdf" }); ok("send-media w/o connection → 412", r.s === 412, r.j);
+const audRow = (await call("GET", A + "/promotions/audience")).j[0];
+r = await call("POST", A + "/promotions/campaigns", { template_name: "hello_world", contact_ids: [audRow.id], scheduled_at: new Date(Date.now() + 3600_000).toISOString() }); ok("schedule future whatsapp broadcast", r.s === 201 && r.j.scheduled === true && r.j.status === "scheduled", r.j);
+
+// Google Sync, Automations, Call Transcribe validation, Ads Autopilot, Forecast trend
+r = await call("GET", A + "/reminders/calendar/sync-status"); ok("google calendar sync status", r.s === 200 && r.j.connected === false, r.j);
+r = await call("POST", A + "/settings/google-sheets/sync", { direction: "pull" }); ok("google sheets sync w/o creds → 412", r.s === 412, r.j);
+r = await call("PUT", A + "/settings/automation", { inactive_nudge_enabled: true, inactive_hours: 48, auto_transcribe_calls: true }); ok("save automation settings", r.s === 200 && r.j.inactive_hours === 48 && r.j.auto_transcribe_calls === true, r.j);
+r = await call("POST", A + `/calls/${mobCallId}/transcribe`, {}); ok("call transcribe w/o audio/R2 → 412/404", [404, 412, 502].includes(r.s), r.j);
+r = await call("POST", A + "/ads/autopilot/run"); ok("ads autopilot run", r.s === 200 && r.j.ok === true, r.j);
+r = await call("GET", A + "/dashboards/forecast"); ok("forecast includes wonLostTrend", r.s === 200 && Array.isArray(r.j.wonLostTrend), r.j);
+
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

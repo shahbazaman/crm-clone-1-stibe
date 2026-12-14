@@ -12,7 +12,7 @@ interface BeforeInstallPromptEvent extends Event {
  * Triggers native browser install prompt when supported or displays platform-specific shortcut steps.
  */
 export default function InstallAppButton({
-  appName = "Stibe CRM",
+  appName = "Naume CRM",
   compact = false,
   className = "",
 }: {

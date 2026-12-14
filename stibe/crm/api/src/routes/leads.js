@@ -1,5 +1,7 @@
 import { Router } from "express"; import bcrypt from "bcryptjs";
 import { q, one, rows, wrap, bad, audit, logActivity, toCsv, normPhone, getIntegration } from "../util.js"; import { isManager } from "../auth.js";
+import { routeLeadToCounselor } from "../routing.js";
+import { recomputeLeadScore, recomputeAllScores } from "../scoring.js";
 const r = Router();
 const SORT = { created_desc: "l.created_at DESC", created_asc: "l.created_at ASC", name_asc: "l.name ASC", name_desc: "l.name DESC", stage_asc: "s.position ASC", stage_desc: "s.position DESC",
   age_oldest: "l.created_at ASC", age_newest: "l.created_at DESC", activity_recent: "l.last_activity_at DESC NULLS LAST", activity_oldest: "l.last_activity_at ASC NULLS FIRST",
@@ -27,6 +29,22 @@ r.get("/counts", wrap(async (req, res) => {
 }));
 r.get("/export", wrap(async (req, res) => { const [w, p] = where(req); const d = await rows(`SELECT l.name,l.phone,l.email,l.source,l.stage,l.campaign,l.ad_set,l.priority,l.created_at FROM leads l WHERE ${w} ORDER BY l.created_at DESC`, p);
   res.type("text/csv").send(toCsv(["name", "phone", "email", "source", "stage", "campaign", "ad_set", "priority", "created_at"], d)); }));
+r.get("/check-duplicate", wrap(async (req, res) => {
+  const clean = normPhone(req.query.phone || "");
+  const tail = clean.replace(/\D/g, "").slice(-10);
+  if (!tail || tail.length < 6) return res.json({ duplicate: false, matches: [] });
+  const matches = await rows(
+    `SELECT id, name, phone, email, stage, created_at FROM leads
+     WHERE tenant_id=$1 AND deleted_at IS NULL AND (phone=$2 OR right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10)=$3)
+     ORDER BY created_at DESC LIMIT 5`,
+    [req.user.tid, clean, tail]
+  );
+  res.json({ duplicate: matches.length > 0, matches });
+}));
+r.post("/recompute-scores", wrap(async (req, res) => {
+  const updated = await recomputeAllScores(req.user.tid);
+  res.json({ ok: true, updated });
+}));
 r.get("/duplicates", wrap(async (req, res) => res.json(await rows(`SELECT phone, count(*)::int n, json_agg(json_build_object('id',id,'name',name,'stage',stage,'created_at',created_at) ORDER BY created_at) leads FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND phone IS NOT NULL AND phone<>'' GROUP BY phone HAVING count(*)>1 ORDER BY n DESC LIMIT 200`, [req.user.tid]))));
 r.post("/duplicates/merge", wrap(async (req, res) => {
   const { primary, duplicates = [] } = req.body; if (!primary || !duplicates.length) throw bad("primary and duplicates required");
@@ -39,7 +57,11 @@ r.post("/", wrap(async (req, res) => {
   const l = await one(`INSERT INTO leads(tenant_id,name,phone,email,company,source,stage,assigned_to,priority,campaign,ad_set,region,state,city,board,class_grade,qualification,parent_name,custom_fields,created_by,last_activity_at)
     VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT slug FROM pipeline_stages WHERE tenant_id=$1 ORDER BY is_default DESC, position LIMIT 1),'new_inquiry'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now()) RETURNING *`,
     [req.user.tid, b.name, phone, b.email, b.company, b.source || "manual", b.stage, b.assigned_to || (isManager(req.user) ? null : req.user.uid), b.priority || "medium", b.campaign, b.ad_set, b.region, b.state, b.city, b.board, b.class_grade, b.qualification, b.parent_name, b.custom_fields || {}, req.user.uid]);
-  await logActivity(req.user.tid, l.id, req.user.uid, "lead_created", "Lead created", null, { source: l.source }); await audit(req, "lead.create", "lead", l.id); res.status(201).json(l);
+  await logActivity(req.user.tid, l.id, req.user.uid, "lead_created", "Lead created", null, { source: l.source });
+  if (!l.assigned_to) await routeLeadToCounselor(req.user.tid, l).catch(() => {});
+  const score = await recomputeLeadScore(req.user.tid, l.id);
+  const fresh = await one("SELECT * FROM leads WHERE id=$1", [l.id]);
+  await audit(req, "lead.create", "lead", l.id); res.status(201).json(fresh || { ...l, score });
 }));
 r.post("/import", wrap(async (req, res) => { // body: { rows:[{name,phone,email,...}], source }
   let ok = 0, skipped = 0; for (const x of req.body.rows || []) { const phone = normPhone(x.phone); if (!x.name && !phone) { skipped++; continue; }
@@ -88,11 +110,13 @@ r.patch("/:id", wrap(async (req, res) => {
       [req.user.tid, `${l.stage === "followup" ? "Follow up with" : "Connected:"} ${l.name || l.phone}`, `Stage changed to ${st?.label || l.stage}`, l.id, l.assigned_to || req.user.uid, req.user.uid]);
     import("../integrations/meta.js").then((m) => m.sendCapiEvent?.(req.user.tid, l).catch(() => {})); }
   if (changed.assigned_to) await logActivity(req.user.tid, l.id, req.user.uid, "assigned", "Lead reassigned", null, {});
-  await audit(req, "lead.update", "lead", l.id, Object.keys(changed)); res.json(l);
+  await recomputeLeadScore(req.user.tid, l.id);
+  const fresh = await one("SELECT * FROM leads WHERE id=$1", [l.id]);
+  await audit(req, "lead.update", "lead", l.id, Object.keys(changed)); res.json(fresh || l);
 }));
 r.delete("/:id", wrap(async (req, res) => { await q("UPDATE leads SET deleted_at=now(), deleted_by=$3 WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid, req.user.uid]); await audit(req, "lead.delete", "lead", req.params.id); res.json({ ok: true }); }));
 r.post("/:id/notes", wrap(async (req, res) => { if (!req.body.body) throw bad("Note is empty"); const n = await one("INSERT INTO notes(tenant_id,lead_id,user_id,body) VALUES($1,$2,$3,$4) RETURNING *", [req.user.tid, req.params.id, req.user.uid, req.body.body]);
-  await logActivity(req.user.tid, req.params.id, req.user.uid, "note", "Note added", req.body.body); res.status(201).json(n); }));
+  await logActivity(req.user.tid, req.params.id, req.user.uid, "note", "Note added", req.body.body); await recomputeLeadScore(req.user.tid, req.params.id); res.status(201).json(n); }));
 r.get("/:id/journey", wrap(async (req, res) => { // Lead Journey report (stage durations + feed)
   const l = await one("SELECT l.*, u.full_name assignee_name FROM leads l LEFT JOIN users u ON u.id=l.assigned_to WHERE l.id=$1 AND l.tenant_id=$2", [req.params.id, req.user.tid]); if (!l) throw bad("Not found", 404);
   const feed = await rows("SELECT a.*, u.full_name user_name FROM activities a LEFT JOIN users u ON u.id=a.user_id WHERE a.lead_id=$1 ORDER BY a.created_at", [l.id]);

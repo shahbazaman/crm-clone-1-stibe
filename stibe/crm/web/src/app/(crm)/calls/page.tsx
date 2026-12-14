@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone } from "lucide-react";
+import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone, Sparkles } from "lucide-react";
 import { PageHeader, Kpi, Card, RangeBar, rq, Table, Pager, Loading, Modal, Field, ErrorBox, Tabs } from "@/components/ui";
 import { useApi, api, dur, fdate, download } from "@/lib/api";
 import { playSound } from "@/lib/sound";
@@ -26,6 +26,7 @@ export default function Calls() {
   const [quickNum, setQuickNum] = useState("");
   const [logModal, setLogModal] = useState(false);
   const [viewCall, setViewCall] = useState<any>(null);
+  const [sttBusy, setSttBusy] = useState("");
   const [err, setErr] = useState("");
   const [form, setForm] = useState({ phone: "", name: "", call_method: "android_sim", direction: "outbound", outcome: "connected", duration_sec: "60", notes: "", transcript: "", translated_text: "" });
   const r = rq(range);
@@ -220,6 +221,29 @@ export default function Calls() {
                 dur(c.duration_sec),
                 <div key="rec" className="flex flex-wrap items-center gap-1.5">
                   {c.has_recording ? <AudioPlayer id={c.id} /> : null}
+                  {c.has_recording && !c.has_transcript && (
+                    <button
+                      type="button"
+                      disabled={sttBusy === c.id}
+                      className="btn btn-ghost px-2 py-1 text-xs"
+                      onClick={async () => {
+                        setSttBusy(c.id);
+                        setErr("");
+                        try {
+                          await api(`/calls/${c.id}/transcribe`, { method: "POST", body: { score: true } });
+                          playSound("save");
+                          l.reload();
+                        } catch (e: any) {
+                          setErr(e.message);
+                        } finally {
+                          setSttBusy("");
+                        }
+                      }}
+                    >
+                      <Sparkles size={12} />
+                      {sttBusy === c.id ? "Transcribing…" : "Transcribe & Score"}
+                    </button>
+                  )}
                   {c.has_transcript && (
                     <button className="btn btn-ghost px-2 py-1 text-xs" onClick={() => setViewCall(c)}>
                       Transcript

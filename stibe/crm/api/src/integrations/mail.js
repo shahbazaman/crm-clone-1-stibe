@@ -15,7 +15,7 @@ export async function sendWithSmtpConfig(s, to, subject, text) {
     ((s.host || "").toLowerCase().includes("resend") || String(s.password || "").startsWith("re_") ? s.password : "");
   if (resendKey) {
     const fromAddr = s.from_address || "onboarding@resend.dev";
-    const from = `${s.from_name || "Stibe CRM"} <${fromAddr}>`;
+    const from = `${s.from_name || "Naume CRM"} <${fromAddr}>`;
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
@@ -38,7 +38,7 @@ export async function sendWithSmtpConfig(s, to, subject, text) {
 
     const send = (line) => sock.write(line + "\r\n");
     const mailBody = [
-      `From: ${s.from_name || "Stibe"} <${s.from_address || s.username}>`,
+      `From: ${s.from_name || "Naume CRM"} <${s.from_address || s.username}>`,
       `To: ${to}`,
       `Subject: ${subject}`,
       `Content-Type: text/plain; charset=utf-8`,

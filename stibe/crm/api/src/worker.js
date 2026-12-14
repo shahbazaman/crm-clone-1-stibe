@@ -4,6 +4,8 @@ import { sendTemplate } from "./integrations/whatsapp.js";
 import { ai } from "./integrations/ai.js";
 import { decrypt } from "./crypto.js";
 import { invalidateTenantCache } from "./redis.js";
+import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot } from "./scheduler.js";
+import { autoTranscribeAndScoreCall } from "./routes/calls.js";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
 const connection = { url: REDIS_URL };
@@ -70,40 +72,27 @@ const metaWorker = new Worker(
   { connection, concurrency: 2 }
 );
 
-// 3. Reminder alerts scheduler worker
+// 3. Scheduled automations worker (reminders, inactive nudges, scheduled broadcasts, Meta autopilot)
 const reminderWorker = new Worker(
   "reminder-alerts",
   async () => {
-    const due = await rows(
-      `SELECT r.id, r.tenant_id, r.assigned_to, r.lead_id, r.title
-       FROM reminders r
-       WHERE r.status='pending'
-         AND r.due_at <= now()
-         AND r.due_at >= now() - interval '24 hours'
-         AND r.assigned_to IS NOT NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM notifications n
-           WHERE n.tenant_id=r.tenant_id AND n.user_id=r.assigned_to AND n.link='/reminders'
-             AND n.title='Reminder due: ' || r.title AND n.created_at > now() - interval '6 hours'
-         )
-       LIMIT 200`
-    );
-    for (const r of due) {
-      await q(
-        "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/reminders')",
-        [r.tenant_id, r.assigned_to, "Reminder due: " + r.title, "Follow-up task requires attention", ]
-      ).catch(() => {});
-    }
-    return { alerted: due.length };
+    const alerted = await scanDueReminders();
+    const nudged = await scanInactiveLeads();
+    const broadcasts = await processScheduledBroadcasts();
+    const autopilot = await runAdsAutopilot();
+    return { alerted, nudged, broadcasts, autopilot: autopilot.length };
   },
   { connection, concurrency: 1 }
 );
 
-// 4. Async AI call analysis worker
+// 4. Async AI call analysis + Whisper STT worker
 const callWorker = new Worker(
   "call-analysis",
   async (job) => {
-    const { callId, tenantId, transcript } = job.data;
+    const { callId, tenantId, transcript, autoTranscribe = false } = job.data;
+    if (autoTranscribe) {
+      return await autoTranscribeAndScoreCall(tenantId, callId, { score: true });
+    }
     const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tenantId]);
     if (!c || !transcript) return { skipped: true };
     const out = await ai(
@@ -150,4 +139,4 @@ for (const [name, w] of [
   w.on("failed", (job, err) => console.error(`[worker:${name}] job ${job?.id} failed:`, err.message));
 }
 
-console.log("Stibe CRM BullMQ worker started (wa-broadcasts, meta-sync, reminder-alerts, call-analysis)");
+console.log("Naume CRM BullMQ worker started (wa-broadcasts, meta-sync, reminder-alerts, call-analysis)");

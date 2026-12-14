@@ -334,6 +334,18 @@ export default function LeadDetailsDrawer({
                   <h3 className="truncate text-[17px] font-bold leading-snug text-foreground">
                     {lead.name || "NO NAME"}
                   </h3>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                      (lead.score ?? 0) >= 70
+                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : (lead.score ?? 0) >= 40
+                        ? "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                        : "bg-subtle text-muted"
+                    }`}
+                    title="Lead Engagement Score (0–100)"
+                  >
+                    Score {lead.score ?? 0}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -992,10 +1004,14 @@ export default function LeadDetailsDrawer({
               {lead.repeat?.count > 0 && (
                 <>
                   <span>·</span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300">
+                  <Link
+                    href={`/leads?q=${encodeURIComponent(lead.phone || "")}`}
+                    onClick={() => onClose()}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300"
+                  >
                     <AlertCircle size={12} />
-                    Repeat Inquiry · last {shortMonthDay(lead.repeat.last_at)}
-                  </span>
+                    Duplicate Alert ({lead.repeat.count}) · last {shortMonthDay(lead.repeat.last_at)} →
+                  </Link>
                 </>
               )}
             </div>

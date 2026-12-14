@@ -1,9 +1,9 @@
 import "./globals.css";
 export const metadata = {
-  title: "Stibe CRM",
-  description: "Stibe CRM workspace",
+  title: "Naume CRM",
+  description: "Naume CRM workspace",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, statusBarStyle: "default", title: "Stibe CRM" },
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Naume CRM" },
 };
 export default function Root({ children }: { children: React.ReactNode }) {
   return (

@@ -1,7 +1,7 @@
 {
-  "name": "Stibe Admin",
-  "short_name": "Stibe Admin",
-  "description": "Stibe CRM platform administration console",
+  "name": "Naume Admin",
+  "short_name": "Naume Admin",
+  "description": "Naume CRM platform administration console",
   "start_url": "/dashboard",
   "display": "standalone",
   "background_color": "#f4f4f6",

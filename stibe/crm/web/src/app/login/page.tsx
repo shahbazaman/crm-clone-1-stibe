@@ -39,8 +39,8 @@ export default function Login() {
             <path d="M-20 185 C 85 125, 195 215, 310 145 C 355 118, 390 135, 420 120" stroke="white" strokeWidth="1.3" />
           </svg>
           <div className="relative z-10 flex items-center gap-2.5">
-            <img src="/icon.png" width={34} height={34} className="rounded-[28%]" alt="Stibe" />
-            <span className="text-base font-bold">Stibe <span className="text-cream">CRM</span></span>
+            <img src="/icon.png" width={34} height={34} className="rounded-[28%]" alt="Naume" />
+            <span className="text-base font-bold">Naume <span className="text-cream">CRM</span></span>
           </div>
           <div className="relative z-10">
             <p className="text-[11px] uppercase tracking-widest text-white/60">CRM Workspace</p>
@@ -64,8 +64,8 @@ export default function Login() {
             <circle cx="370" cy="140" r="76" stroke="white" strokeOpacity="0.2" strokeWidth="1.2" />
           </svg>
           <div className="relative z-10 flex items-center gap-3">
-            <img src="/icon.png" width={42} height={42} className="rounded-[28%] ring-1 ring-white/20" alt="Stibe" />
-            <span className="text-xl font-bold tracking-tight">Stibe <span className="text-cream">CRM</span></span>
+            <img src="/icon.png" width={42} height={42} className="rounded-[28%] ring-1 ring-white/20" alt="Naume" />
+            <span className="text-xl font-bold tracking-tight">Naume <span className="text-cream">CRM</span></span>
           </div>
           <div className="relative z-10">
             <span className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-cream">
@@ -78,7 +78,7 @@ export default function Login() {
               Real-Time Analytics — funnel velocity, counselor scorecards, and revenue visibility built for fast decisions.
             </p>
           </div>
-          <p className="relative z-10 text-xs text-white/50">© Stibe CRM</p>
+          <p className="relative z-10 text-xs text-white/50">© Naume CRM</p>
         </div>
 
         {/* Form column */}
@@ -105,7 +105,7 @@ export default function Login() {
               {busy ? "Signing in…" : "Sign In"}
             </button>
             <div className="mt-5 md:hidden">
-              <InstallAppButton appName="Stibe CRM" />
+              <InstallAppButton appName="Naume CRM" />
             </div>
           </form>
         </div>

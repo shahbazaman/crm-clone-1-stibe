@@ -4,8 +4,17 @@ r.get("/stats", wrap(async (req, res) => res.json(await one(`SELECT (SELECT coun
 r.get("/campaigns", wrap(async (req, res) => res.json(await rows(`SELECT c.*, u.full_name created_by_name, count(x.id)::int recipients, count(*) FILTER (WHERE x.status IN ('delivered','read'))::int delivered, count(*) FILTER (WHERE x.status='read')::int read, count(*) FILTER (WHERE x.status='failed')::int failed
   FROM whatsapp_campaigns c LEFT JOIN users u ON u.id=c.created_by LEFT JOIN whatsapp_campaign_recipients x ON x.campaign_id=c.id WHERE c.tenant_id=$1 AND ($2::text IS NULL OR c.name ILIKE $2 OR c.template_name ILIKE $2 OR c.body ILIKE $2) GROUP BY c.id,u.full_name ORDER BY c.created_at DESC`, [req.user.tid, req.query.q ? `%${req.query.q}%` : null]))));
 r.get("/campaigns/:id", wrap(async (req, res) => res.json({ campaign: await one("SELECT * FROM whatsapp_campaigns WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]), recipients: await rows("SELECT x.*, c.full_name FROM whatsapp_campaign_recipients x LEFT JOIN contacts c ON c.id=x.contact_id WHERE x.campaign_id=$1", [req.params.id]) })));
-r.post("/campaigns", wrap(async (req, res) => { const { name, template_name, body, contact_ids = [], language = "en" } = req.body; if (!template_name || !contact_ids.length) throw bad("template_name and contact_ids required");
-  const c = await one("INSERT INTO whatsapp_campaigns(tenant_id,name,template_name,body,status,created_by) VALUES($1,$2,$3,$4,'queued',$5) RETURNING *", [req.user.tid, name || template_name, template_name, body, req.user.uid]);
+r.post("/campaigns", wrap(async (req, res) => { const { name, template_name, body, contact_ids = [], language = "en", scheduled_at = null } = req.body; if (!template_name || !contact_ids.length) throw bad("template_name and contact_ids required");
+  const isFuture = scheduled_at && new Date(scheduled_at).getTime() > Date.now() + 15_000;
+  const c = await one("INSERT INTO whatsapp_campaigns(tenant_id,name,template_name,body,status,created_by,scheduled_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *", [req.user.tid, name || template_name, template_name, body, isFuture ? "scheduled" : "queued", req.user.uid, scheduled_at || null]);
+  if (isFuture) {
+    const ct = await rows("SELECT * FROM contacts WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND whatsapp IS NOT NULL", [req.user.tid, contact_ids]);
+    for (const x of ct) {
+      await q("INSERT INTO whatsapp_campaign_recipients(campaign_id,tenant_id,contact_id,wa_number,status) VALUES($1,$2,$3,$4,'queued')", [c.id, req.user.tid, x.id, x.whatsapp]);
+    }
+    await audit(req, "broadcast.schedule", "campaign", c.id, { scheduled_at, recipients: ct.length });
+    return res.status(201).json({ ...c, scheduled: true, recipients: ct.length });
+  }
   const queued = await enqueueJob("wa-broadcasts", "send-campaign", { campaignId: c.id, tenantId: req.user.tid, templateName: template_name, language, contactIds: contact_ids, userId: req.user.uid });
   if (queued) return res.status(202).json({ ...c, queued: true });
   await q("UPDATE whatsapp_campaigns SET status='sending' WHERE id=$1", [c.id]);

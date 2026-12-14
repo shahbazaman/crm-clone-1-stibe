@@ -123,6 +123,12 @@ r.get("/forecast", wrap(async (req, res) => { const t = req.user.tid;
   const rate = hist.total ? hist.won / hist.total : 0; const open = stages.filter((s) => s.grp === "open").map((s) => ({ ...s, win_pct: +(rate * 100).toFixed(1), weighted: +(s.leads * rate).toFixed(1), weighted_revenue: Math.round(s.leads * rate * avg) }));
   const mtd = await one("SELECT count(*)::int n, COALESCE(sum(paid),0)::float rev FROM fee_admission_records WHERE tenant_id=$1 AND admission_date>=date_trunc('month',now())", [t]);
   const trend = await rows("SELECT to_char(date_trunc('month',admission_date),'Mon YY') m, count(*)::int admissions, COALESCE(sum(paid),0)::float revenue FROM fee_admission_records WHERE tenant_id=$1 AND admission_date>now()-interval '12 months' GROUP BY date_trunc('month',admission_date) ORDER BY date_trunc('month',admission_date)", [t]);
-  res.json({ avgAdmission: avg, conversion12m: +(rate * 100).toFixed(1), openPipeline: open.reduce((s, x) => s + x.leads, 0), weightedAdmissions: +open.reduce((s, x) => s + x.weighted, 0).toFixed(0), weightedRevenue: open.reduce((s, x) => s + x.weighted_revenue, 0), mtd, stages: open, trend }); }));
+  const wonLostTrend = await rows(`SELECT to_char(date_trunc('month',l.created_at),'Mon YY') m,
+    count(*) FILTER (WHERE s.is_won)::int won,
+    count(*) FILTER (WHERE s.is_lost)::int lost
+    FROM leads l ${SC}
+    WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND l.created_at>now()-interval '6 months'
+    GROUP BY date_trunc('month',l.created_at) ORDER BY date_trunc('month',l.created_at)`, [t]);
+  res.json({ avgAdmission: avg, conversion12m: +(rate * 100).toFixed(1), openPipeline: open.reduce((s, x) => s + x.leads, 0), weightedAdmissions: +open.reduce((s, x) => s + x.weighted, 0).toFixed(0), weightedRevenue: open.reduce((s, x) => s + x.weighted_revenue, 0), mtd, stages: open, trend, wonLostTrend }); }));
 
 export default r;

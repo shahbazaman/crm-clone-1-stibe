@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { PageHeader, Tabs, Empty, ErrorBox, Modal } from "@/components/ui";
 import { useApi, api, fdate } from "@/lib/api";
-import { Send, Sparkles, Plus, ArrowLeft } from "lucide-react";
+import { Send, Sparkles, Plus, ArrowLeft, Paperclip } from "lucide-react";
 
 export default function Messages() {
   const [cat, setCat] = useState("all");
@@ -14,6 +14,8 @@ export default function Messages() {
   const [polish, setPolish] = useState("");
   const [nc, setNc] = useState(false);
   const [numQ, setNumQ] = useState("");
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [mediaForm, setMediaForm] = useState({ type: "document", url: "", caption: "", filename: "" });
 
   const convs = useApi<any[]>(
     `/whatsapp/conversations?category=${cat}${qs ? "&q=" + encodeURIComponent(qs) : ""}`
@@ -78,7 +80,40 @@ export default function Messages() {
               <Plus size={14} />
               New chat
             </button>
-          </>
+            <Modal open={mediaOpen} onClose={() => setMediaOpen(false)} title="Send WhatsApp Media / Brochure">
+        <div className="space-y-3 text-sm">
+          <select className="input" value={mediaForm.type} onChange={(e) => setMediaForm({ ...mediaForm, type: e.target.value })}>
+            <option value="document">PDF / Document</option>
+            <option value="image">Image</option>
+            <option value="audio">Audio / Voice note</option>
+            <option value="video">Video</option>
+          </select>
+          <input className="input" placeholder="Public HTTPS file URL (PDF / JPG / MP3 / MP4) *" value={mediaForm.url} onChange={(e) => setMediaForm({ ...mediaForm, url: e.target.value })} />
+          {mediaForm.type === "document" && (
+            <input className="input" placeholder="Filename (e.g. Naume-Brochure.pdf)" value={mediaForm.filename} onChange={(e) => setMediaForm({ ...mediaForm, filename: e.target.value })} />
+          )}
+          <input className="input" placeholder="Caption (optional)" value={mediaForm.caption} onChange={(e) => setMediaForm({ ...mediaForm, caption: e.target.value })} />
+          <button
+            type="button"
+            className="btn btn-brand w-full justify-center"
+            disabled={!mediaForm.url.trim() || !sel}
+            onClick={async () => {
+              try {
+                await api("/whatsapp/send-media", { method: "POST", body: { to: sel, ...mediaForm } });
+                setMediaOpen(false);
+                setMediaForm({ type: "document", url: "", caption: "", filename: "" });
+                thread.reload();
+                convs.reload();
+              } catch (e: any) {
+                setErr(e.message);
+              }
+            }}
+          >
+            Send Media
+          </button>
+        </div>
+      </Modal>
+    </>
         }
       />
       <ErrorBox msg={err} />
@@ -195,6 +230,17 @@ export default function Messages() {
                         : "rounded-tl-xs bg-white text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
                     }`}
                   >
+                    {m.media_url && (
+                      <div className="mb-1 text-xs">
+                        {m.media_type === "image" ? (
+                          <img src={m.media_url} alt={m.body || "Media"} className="max-h-44 rounded-lg object-cover" />
+                        ) : (
+                          <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">
+                            📎 {m.media_type || "file"} attachment
+                          </a>
+                        )}
+                      </div>
+                    )}
                     {m.body}
                     <div className="mt-1 text-[10px] opacity-60">
                       {fdate(m.created_at)}
@@ -252,12 +298,54 @@ export default function Messages() {
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setMediaOpen(true)}
+                    title="Send PDF brochure / image / media"
+                    aria-label="Send media"
+                    className="btn btn-ghost"
+                  >
+                    <Paperclip size={14} />
+                  </button>
                   <button className="btn btn-brand" aria-label="Send message">
                     <Send size={14} />
                   </button>
                 </form>
               </div>
-            </>
+              <Modal open={mediaOpen} onClose={() => setMediaOpen(false)} title="Send WhatsApp Media / Brochure">
+        <div className="space-y-3 text-sm">
+          <select className="input" value={mediaForm.type} onChange={(e) => setMediaForm({ ...mediaForm, type: e.target.value })}>
+            <option value="document">PDF / Document</option>
+            <option value="image">Image</option>
+            <option value="audio">Audio / Voice note</option>
+            <option value="video">Video</option>
+          </select>
+          <input className="input" placeholder="Public HTTPS file URL (PDF / JPG / MP3 / MP4) *" value={mediaForm.url} onChange={(e) => setMediaForm({ ...mediaForm, url: e.target.value })} />
+          {mediaForm.type === "document" && (
+            <input className="input" placeholder="Filename (e.g. Naume-Brochure.pdf)" value={mediaForm.filename} onChange={(e) => setMediaForm({ ...mediaForm, filename: e.target.value })} />
+          )}
+          <input className="input" placeholder="Caption (optional)" value={mediaForm.caption} onChange={(e) => setMediaForm({ ...mediaForm, caption: e.target.value })} />
+          <button
+            type="button"
+            className="btn btn-brand w-full justify-center"
+            disabled={!mediaForm.url.trim() || !sel}
+            onClick={async () => {
+              try {
+                await api("/whatsapp/send-media", { method: "POST", body: { to: sel, ...mediaForm } });
+                setMediaOpen(false);
+                setMediaForm({ type: "document", url: "", caption: "", filename: "" });
+                thread.reload();
+                convs.reload();
+              } catch (e: any) {
+                setErr(e.message);
+              }
+            }}
+          >
+            Send Media
+          </button>
+        </div>
+      </Modal>
+    </>
           ) : (
             <Empty text="Select a conversation" />
           )}
@@ -296,6 +384,39 @@ export default function Messages() {
             Chat with number {numQ}
           </button>
         )}
+      </Modal>
+      <Modal open={mediaOpen} onClose={() => setMediaOpen(false)} title="Send WhatsApp Media / Brochure">
+        <div className="space-y-3 text-sm">
+          <select className="input" value={mediaForm.type} onChange={(e) => setMediaForm({ ...mediaForm, type: e.target.value })}>
+            <option value="document">PDF / Document</option>
+            <option value="image">Image</option>
+            <option value="audio">Audio / Voice note</option>
+            <option value="video">Video</option>
+          </select>
+          <input className="input" placeholder="Public HTTPS file URL (PDF / JPG / MP3 / MP4) *" value={mediaForm.url} onChange={(e) => setMediaForm({ ...mediaForm, url: e.target.value })} />
+          {mediaForm.type === "document" && (
+            <input className="input" placeholder="Filename (e.g. Naume-Brochure.pdf)" value={mediaForm.filename} onChange={(e) => setMediaForm({ ...mediaForm, filename: e.target.value })} />
+          )}
+          <input className="input" placeholder="Caption (optional)" value={mediaForm.caption} onChange={(e) => setMediaForm({ ...mediaForm, caption: e.target.value })} />
+          <button
+            type="button"
+            className="btn btn-brand w-full justify-center"
+            disabled={!mediaForm.url.trim() || !sel}
+            onClick={async () => {
+              try {
+                await api("/whatsapp/send-media", { method: "POST", body: { to: sel, ...mediaForm } });
+                setMediaOpen(false);
+                setMediaForm({ type: "document", url: "", caption: "", filename: "" });
+                thread.reload();
+                convs.reload();
+              } catch (e: any) {
+                setErr(e.message);
+              }
+            }}
+          >
+            Send Media
+          </button>
+        </div>
       </Modal>
     </>
   );

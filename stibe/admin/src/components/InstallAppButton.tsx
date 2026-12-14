@@ -11,7 +11,7 @@ interface BeforeInstallPromptEvent extends Event {
  * Mobile & browser PWA install / Add Shortcut control for Stibe Admin.
  */
 export default function InstallAppButton({
-  appName = "Stibe Admin",
+  appName = "Naume Admin",
   compact = false,
   className = "",
 }: {

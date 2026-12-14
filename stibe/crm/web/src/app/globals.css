@@ -39,14 +39,15 @@ html,body{background:var(--background);color:var(--foreground);font-family:var(-
 body{background-image:radial-gradient(#00000010 1px,transparent 1px);background-size:24px 24px;}
 .dark body{background-image:radial-gradient(#ffffff10 1px,transparent 1px);}
 
-.bento{background:var(--card);border:1px solid #0a0a0c14;border-radius:var(--radius-bento);box-shadow:var(--shadow-bento);transition:transform .22s var(--ease-out),border-color .18s var(--ease-out),box-shadow .22s var(--ease-out);}
+.bento{background:var(--card);border:1px solid #0a0a0c14;border-radius:var(--radius-bento);box-shadow:var(--shadow-bento);transition:transform .22s var(--ease-out),background-color .18s var(--ease-out),border-color .18s var(--ease-out),box-shadow .22s var(--ease-out);}
 .dark .bento{border-color:#ffffff14;}
 .bento-interactive{cursor:pointer;}
 .bento-interactive:active{transform:scale(.97);}
-.kpi-icon{transition:background-color .16s var(--ease-out),color .16s var(--ease-out),transform .16s var(--ease-out);}
+.kpi-icon{transition:background-color .16s var(--ease-out),color .16s var(--ease-out),border-color .16s var(--ease-out),transform .16s var(--ease-out);}
 @media (hover:hover) and (pointer:fine){
   .bento-interactive:hover{border-color:var(--bento-border-hover);box-shadow:var(--bento-shadow-hover);transform:translateY(-2px);}
-  .bento:hover .kpi-icon{background:var(--foreground)!important;color:var(--card)!important;transform:scale(1.06);}
+  .bento:hover .kpi-icon:not([class*="group-hover:bg-"]){background:var(--foreground);color:var(--card);transform:scale(1.06);}
+  .bento:hover .kpi-icon{transform:scale(1.06);}
 }
 
 /* black + grey hatched hero card matching reference Naume bento UI */

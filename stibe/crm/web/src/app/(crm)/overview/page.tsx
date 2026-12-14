@@ -142,6 +142,8 @@ export default function Overview() {
             idx={1}
             icon={<Kanban size={16} />}
             iconClass="bg-blue-100 text-blue-600 ring-1 ring-blue-200/70 group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 dark:bg-blue-950/70 dark:text-blue-300 dark:ring-blue-900"
+            cardHoverClass="hover:!bg-blue-50/90 hover:!border-blue-400/80 dark:hover:!bg-blue-950/40 dark:hover:!border-blue-500/60"
+            arrowHoverClass="group-hover:!border-blue-600 group-hover:!bg-blue-600 group-hover:!text-white"
             label="Open Pipeline"
             value={(d.open_pipeline ?? 0).toLocaleString()}
             pill={
@@ -159,6 +161,8 @@ export default function Overview() {
             idx={2}
             icon={<Percent size={16} />}
             iconClass="bg-emerald-500 text-white ring-1 ring-emerald-500/40 group-hover:bg-emerald-600 group-hover:ring-emerald-600"
+            cardHoverClass="hover:!bg-emerald-50/90 hover:!border-emerald-400/80 dark:hover:!bg-emerald-950/40 dark:hover:!border-emerald-500/60"
+            arrowHoverClass="group-hover:!border-emerald-600 group-hover:!bg-emerald-600 group-hover:!text-white"
             label="Conversion"
             value={`${d.conversion}%`}
             pill={
@@ -176,6 +180,8 @@ export default function Overview() {
             idx={3}
             icon={<Phone size={16} />}
             iconClass="bg-sky-100 text-sky-600 ring-1 ring-sky-200/70 group-hover:bg-sky-600 group-hover:text-white group-hover:ring-sky-600 dark:bg-sky-950/70 dark:text-sky-300 dark:ring-sky-900"
+            cardHoverClass="hover:!bg-sky-50/90 hover:!border-sky-400/80 dark:hover:!bg-sky-950/40 dark:hover:!border-sky-500/60"
+            arrowHoverClass="group-hover:!border-sky-600 group-hover:!bg-sky-600 group-hover:!text-white"
             label="Total Calls"
             value={d.calls.total}
             pill={
@@ -193,6 +199,8 @@ export default function Overview() {
             idx={4}
             icon={<Clock size={16} />}
             iconClass="bg-amber-100 text-amber-600 ring-1 ring-amber-200/70 group-hover:bg-amber-500 group-hover:text-white group-hover:ring-amber-500 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-900"
+            cardHoverClass="hover:!bg-amber-50/90 hover:!border-amber-400/80 dark:hover:!bg-amber-950/40 dark:hover:!border-amber-500/60"
+            arrowHoverClass="group-hover:!border-amber-500 group-hover:!bg-amber-500 group-hover:!text-white"
             label="Talk Time"
             value={dur(d.calls.talk)}
             pill={
@@ -210,6 +218,8 @@ export default function Overview() {
             idx={5}
             icon={<TrendingUp size={16} />}
             iconClass="bg-teal-100 text-teal-600 ring-1 ring-teal-200/70 group-hover:bg-teal-600 group-hover:text-white group-hover:ring-teal-600 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-900"
+            cardHoverClass="hover:!bg-teal-50/90 hover:!border-teal-400/80 dark:hover:!bg-teal-950/40 dark:hover:!border-teal-500/60"
+            arrowHoverClass="group-hover:!border-teal-600 group-hover:!bg-teal-600 group-hover:!text-white"
             label="Revenue"
             value={inr(d.revenue)}
             pill={
@@ -388,19 +398,19 @@ export default function Overview() {
       {/* 6 Quick Link Pills Strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {[
-          ["/leads", "Leads", Users, "text-blue-600 bg-blue-100 ring-1 ring-blue-200/70 group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 dark:bg-blue-950/70 dark:text-blue-300 dark:ring-blue-900"],
-          ["/messages", "Messages", MessageSquare, "text-emerald-600 bg-emerald-100 ring-1 ring-emerald-200/70 group-hover:bg-emerald-600 group-hover:text-white group-hover:ring-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300 dark:ring-emerald-900"],
-          ["/pipeline", "Pipeline", Kanban, "text-amber-600 bg-amber-100 ring-1 ring-amber-200/70 group-hover:bg-amber-500 group-hover:text-white group-hover:ring-amber-500 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-900"],
-          ["/calls", "Calls", Phone, "text-sky-600 bg-sky-100 ring-1 ring-sky-200/70 group-hover:bg-sky-600 group-hover:text-white group-hover:ring-sky-600 dark:bg-sky-950/70 dark:text-sky-300 dark:ring-sky-900"],
-          ["/reminders", "Tasks", SquareCheckBig, "text-rose-600 bg-rose-100 ring-1 ring-rose-200/70 group-hover:bg-rose-600 group-hover:text-white group-hover:ring-rose-600 dark:bg-rose-950/70 dark:text-rose-300 dark:ring-rose-900"],
-          ["/reports", "Reports", BarChart3, "text-teal-600 bg-teal-100 ring-1 ring-teal-200/70 group-hover:bg-teal-600 group-hover:text-white group-hover:ring-teal-600 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-900"],
-        ].map(([href, label, Icon, cls]: any) => {
+          ["/leads", "Leads", Users, "text-blue-600 bg-blue-100 ring-1 ring-blue-200/70 group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 dark:bg-blue-950/70 dark:text-blue-300 dark:ring-blue-900", "hover:!bg-blue-50/85 hover:!border-blue-400/75 dark:hover:!bg-blue-950/35 dark:hover:!border-blue-500/50"],
+          ["/messages", "Messages", MessageSquare, "text-emerald-600 bg-emerald-100 ring-1 ring-emerald-200/70 group-hover:bg-emerald-600 group-hover:text-white group-hover:ring-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300 dark:ring-emerald-900", "hover:!bg-emerald-50/85 hover:!border-emerald-400/75 dark:hover:!bg-emerald-950/35 dark:hover:!border-emerald-500/50"],
+          ["/pipeline", "Pipeline", Kanban, "text-amber-600 bg-amber-100 ring-1 ring-amber-200/70 group-hover:bg-amber-500 group-hover:text-white group-hover:ring-amber-500 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-900", "hover:!bg-amber-50/85 hover:!border-amber-400/75 dark:hover:!bg-amber-950/35 dark:hover:!border-amber-500/50"],
+          ["/calls", "Calls", Phone, "text-sky-600 bg-sky-100 ring-1 ring-sky-200/70 group-hover:bg-sky-600 group-hover:text-white group-hover:ring-sky-600 dark:bg-sky-950/70 dark:text-sky-300 dark:ring-sky-900", "hover:!bg-sky-50/85 hover:!border-sky-400/75 dark:hover:!bg-sky-950/35 dark:hover:!border-sky-500/50"],
+          ["/reminders", "Tasks", SquareCheckBig, "text-rose-600 bg-rose-100 ring-1 ring-rose-200/70 group-hover:bg-rose-600 group-hover:text-white group-hover:ring-rose-600 dark:bg-rose-950/70 dark:text-rose-300 dark:ring-rose-900", "hover:!bg-rose-50/85 hover:!border-rose-400/75 dark:hover:!bg-rose-950/35 dark:hover:!border-rose-500/50"],
+          ["/reports", "Reports", BarChart3, "text-teal-600 bg-teal-100 ring-1 ring-teal-200/70 group-hover:bg-teal-600 group-hover:text-white group-hover:ring-teal-600 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-900", "hover:!bg-teal-50/85 hover:!border-teal-400/75 dark:hover:!bg-teal-950/35 dark:hover:!border-teal-500/50"],
+        ].map(([href, label, Icon, cls, cardCls]: any) => {
           const I2 = Icon;
           return (
             <Link
               key={href}
               href={href}
-              className="bento bento-interactive group flex items-center justify-between gap-2 !rounded-2xl px-3.5 py-3 text-sm font-semibold"
+              className={`bento bento-interactive group flex items-center justify-between gap-2 !rounded-2xl px-3.5 py-3 text-sm font-semibold ${cardCls}`}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl transition-all duration-200 group-hover:scale-110 group-hover:shadow-sm ${cls}`}>

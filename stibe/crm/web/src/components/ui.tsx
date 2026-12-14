@@ -30,6 +30,8 @@ export const Kpi = ({
   pill,
   icon,
   iconClass = "bg-subtle text-foreground",
+  cardHoverClass = "",
+  arrowHoverClass = "group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white dark:group-hover:border-white dark:group-hover:bg-white dark:group-hover:text-zinc-950",
   dark,
   arrow = false,
   idx = 0,
@@ -40,6 +42,8 @@ export const Kpi = ({
   pill?: ReactNode;
   icon?: ReactNode;
   iconClass?: string;
+  cardHoverClass?: string;
+  arrowHoverClass?: string;
   dark?: boolean;
   arrow?: boolean;
   idx?: number;
@@ -47,7 +51,7 @@ export const Kpi = ({
   <div
     style={{ "--stagger-idx": idx } as CSSProperties}
     className={`bento animate-bento-reveal group relative flex h-full flex-col justify-between overflow-hidden p-4 ${
-      dark ? "texture-dark !border-transparent" : "bento-interactive"
+      dark ? "texture-dark !border-transparent" : `bento-interactive ${cardHoverClass}`
     }`}
   >
     {/* Subtle concentric watermark rings in bottom-right */}
@@ -83,7 +87,7 @@ export const Kpi = ({
             className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 ease-[var(--ease-out)] group-hover:scale-105 ${
               dark
                 ? "bg-white text-zinc-950 shadow-sm"
-                : "border border-border bg-card text-foreground group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white dark:group-hover:border-white dark:group-hover:bg-white dark:group-hover:text-zinc-950"
+                : `border border-border bg-card text-foreground ${arrowHoverClass}`
             }`}
           >
             <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-out)] group-hover:rotate-45" />

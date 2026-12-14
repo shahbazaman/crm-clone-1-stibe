@@ -4,6 +4,47 @@ import { PageHeader, Modal, Field, Card } from "@/components/ui";
 import { useApi, api, download, fdate } from "@/lib/api";
 import { Download, Plus, Check, Clock, X, RefreshCw } from "lucide-react";
 
+const TASK_PALETTE = [
+  { pill: "border-l-[3px] border-l-blue-500 bg-blue-500/15 text-blue-900 dark:bg-blue-500/25 dark:text-blue-200", card: "border-l-4 border-l-blue-500 bg-blue-50/75 hover:bg-blue-50 dark:bg-blue-950/30 dark:hover:bg-blue-950/45", badge: "bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/60 dark:text-blue-200 dark:border-blue-800", dot: "bg-blue-500" },
+  { pill: "border-l-[3px] border-l-violet-500 bg-violet-500/15 text-violet-900 dark:bg-violet-500/25 dark:text-violet-200", card: "border-l-4 border-l-violet-500 bg-violet-50/75 hover:bg-violet-50 dark:bg-violet-950/30 dark:hover:bg-violet-950/45", badge: "bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-900/60 dark:text-violet-200 dark:border-violet-800", dot: "bg-violet-500" },
+  { pill: "border-l-[3px] border-l-sky-500 bg-sky-500/15 text-sky-900 dark:bg-sky-500/25 dark:text-sky-200", card: "border-l-4 border-l-sky-500 bg-sky-50/75 hover:bg-sky-50 dark:bg-sky-950/30 dark:hover:bg-sky-950/45", badge: "bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-900/60 dark:text-sky-200 dark:border-sky-800", dot: "bg-sky-500" },
+  { pill: "border-l-[3px] border-l-teal-500 bg-teal-500/15 text-teal-900 dark:bg-teal-500/25 dark:text-teal-200", card: "border-l-4 border-l-teal-500 bg-teal-50/75 hover:bg-teal-50 dark:bg-teal-950/30 dark:hover:bg-teal-950/45", badge: "bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-900/60 dark:text-teal-200 dark:border-teal-800", dot: "bg-teal-500" },
+  { pill: "border-l-[3px] border-l-orange-500 bg-orange-500/15 text-orange-900 dark:bg-orange-500/25 dark:text-orange-200", card: "border-l-4 border-l-orange-500 bg-orange-50/75 hover:bg-orange-50 dark:bg-orange-950/30 dark:hover:bg-orange-950/45", badge: "bg-orange-100 text-orange-800 border-orange-200 dark:bg-orange-900/60 dark:text-orange-200 dark:border-orange-800", dot: "bg-orange-500" },
+  { pill: "border-l-[3px] border-l-fuchsia-500 bg-fuchsia-500/15 text-fuchsia-900 dark:bg-fuchsia-500/25 dark:text-fuchsia-200", card: "border-l-4 border-l-fuchsia-500 bg-fuchsia-50/75 hover:bg-fuchsia-50 dark:bg-fuchsia-950/30 dark:hover:bg-fuchsia-950/45", badge: "bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200 dark:bg-fuchsia-900/60 dark:text-fuchsia-200 dark:border-fuchsia-800", dot: "bg-fuchsia-500" },
+];
+
+const STATUS_TONES = {
+  completed: { pill: "border-l-[3px] border-l-emerald-500 bg-emerald-500/15 text-emerald-900 opacity-75 dark:bg-emerald-500/20 dark:text-emerald-200", card: "border-l-4 border-l-emerald-500 bg-emerald-50/65 opacity-80 dark:bg-emerald-950/25", badge: "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-900/60 dark:text-emerald-200 dark:border-emerald-800", dot: "bg-emerald-500" },
+  cancelled: { pill: "border-l-[3px] border-l-zinc-400 bg-zinc-500/10 text-zinc-600 line-through opacity-60 dark:text-zinc-400", card: "border-l-4 border-l-zinc-400 bg-subtle/40 opacity-65", badge: "bg-subtle text-muted border-border", dot: "bg-zinc-400" },
+  snoozed: { pill: "border-l-[3px] border-l-amber-500 bg-amber-500/18 text-amber-900 dark:bg-amber-500/25 dark:text-amber-200", card: "border-l-4 border-l-amber-500 bg-amber-50/80 hover:bg-amber-50 dark:bg-amber-950/30 dark:hover:bg-amber-950/45", badge: "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/60 dark:text-amber-200 dark:border-amber-800", dot: "bg-amber-500" },
+  overdue: { pill: "border-l-[3px] border-l-rose-500 bg-rose-500/16 text-rose-900 dark:bg-rose-500/25 dark:text-rose-200", card: "border-l-4 border-l-rose-500 bg-rose-50/80 hover:bg-rose-50 dark:bg-rose-950/30 dark:hover:bg-rose-950/45", badge: "bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-900/60 dark:text-rose-200 dark:border-rose-800", dot: "bg-rose-500" },
+};
+
+function eventTone(e: any) {
+  if (e.status === "completed") return STATUS_TONES.completed;
+  if (e.status === "cancelled") return STATUS_TONES.cancelled;
+  if (e.status === "snoozed") return STATUS_TONES.snoozed;
+  if (e.kind === "tasks" || e.kind === "task") {
+    if (e.at && new Date(e.at).getTime() < Date.now()) return STATUS_TONES.overdue;
+  }
+  const typeMap: Record<string, number> = {
+    follow_up: 0,
+    followup: 0,
+    meeting: 1,
+    demo: 1,
+    call: 2,
+    whatsapp: 3,
+    general: 4,
+    callback: 5,
+  };
+  const key = String(e.type || "").toLowerCase();
+  if (key in typeMap) return TASK_PALETTE[typeMap[key]];
+  let hash = 0;
+  const seed = String(e.id || e.title || "");
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return TASK_PALETTE[hash % TASK_PALETTE.length];
+}
+
 export default function Cal() {
   const [month, setMonth] = useState(() => {
     const d = new Date();
@@ -125,6 +166,16 @@ export default function Cal() {
             </div>
           </div>
 
+          <div className="mb-3 flex flex-wrap items-center gap-3 text-[11px] font-medium text-muted">
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-blue-500" />Follow-up</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-violet-500" />Meeting / Demo</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-sky-500" />Call</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-orange-500" />Task</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-500" />Snoozed</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Completed</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-rose-500" />Overdue</span>
+          </div>
+
           {view === "month" && (
             <div className="overflow-x-auto rounded-xl border border-border">
               <div className="grid min-w-[600px] grid-cols-7 text-sm">
@@ -159,14 +210,19 @@ export default function Cal() {
                               +
                             </button>
                           </div>
-                          {list.slice(0, 3).map((e) => (
-                            <div
-                              key={e.id}
-                              className={`mt-0.5 truncate rounded bg-subtle px-1 py-0.5 ${e.status === "completed" ? "line-through opacity-60" : ""}`}
-                            >
-                              {e.title}
-                            </div>
-                          ))}
+                          {list.slice(0, 3).map((e) => {
+                            const tone = eventTone(e);
+                            return (
+                              <div
+                                key={e.id}
+                                title={e.title}
+                                className={`mt-1 flex items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-transform hover:scale-[1.01] ${tone.pill} ${e.status === "completed" ? "line-through" : ""}`}
+                              >
+                                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
+                                <span className="truncate">{e.title}</span>
+                              </div>
+                            );
+                          })}
                           {list.length > 3 && <div className="text-muted">+{list.length - 3} more</div>}
                         </>
                       )}
@@ -195,11 +251,15 @@ export default function Cal() {
                       {start.toLocaleDateString("en-IN", { weekday: "short", day: "numeric" })}
                     </div>
                     {list.length ? (
-                      list.map((e) => (
-                        <div key={e.id} className="mb-1 truncate rounded bg-subtle px-1.5 py-1">
-                          {e.title}
-                        </div>
-                      ))
+                      list.map((e) => {
+                        const tone = eventTone(e);
+                        return (
+                          <div key={e.id} className={`mb-1 flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-[11px] font-medium ${tone.pill} ${e.status === "completed" ? "line-through" : ""}`}>
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
+                            <span className="truncate">{e.title}</span>
+                          </div>
+                        );
+                      })
                     ) : (
                       <p className="text-muted">No items</p>
                     )}
@@ -220,15 +280,21 @@ export default function Cal() {
                 </button>
               </div>
               {dayEvents.length ? (
-                dayEvents.map((e) => (
-                  <div key={e.id} className="flex items-center justify-between rounded-xl border border-border p-3 text-sm">
-                    <div>
-                      <b className={e.status === "completed" ? "line-through opacity-60" : ""}>{e.title}</b>
-                      <p className="text-xs text-muted">{fdate(e.at)}</p>
+                dayEvents.map((e) => {
+                  const tone = eventTone(e);
+                  return (
+                    <div key={e.id} className={`flex items-center justify-between rounded-xl border border-border p-3 text-sm transition-colors ${tone.card}`}>
+                      <div className="flex items-start gap-2.5">
+                        <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${tone.dot}`} />
+                        <div>
+                          <b className={e.status === "completed" ? "line-through opacity-60" : ""}>{e.title}</b>
+                          <p className="text-xs text-muted">{fdate(e.at)}{e.lead_name ? ` · ${e.lead_name}` : ""}</p>
+                        </div>
+                      </div>
+                      <span className={`chip capitalize ${tone.badge}`}>{e.status || e.type}</span>
                     </div>
-                    <span className="chip">{e.status || e.type}</span>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <p className="py-8 text-center text-sm text-muted">No scheduled events on this day.</p>
               )}
@@ -249,28 +315,34 @@ export default function Cal() {
           </div>
           <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
             {dayEvents.length ? (
-              dayEvents.map((e) => (
-                <div key={e.id} className="rounded-xl border border-border/70 bg-subtle/50 p-3 text-sm transition-colors hover:bg-subtle">
-                  <div className="flex items-start justify-between gap-2">
-                    <b className={e.status === "completed" ? "line-through opacity-60" : ""}>{e.title}</b>
-                    {e.status && <span className="chip shrink-0">{e.status}</span>}
-                  </div>
-                  <p className="mt-0.5 text-xs text-muted">{fdate(e.at)}</p>
-                  {kind === "tasks" && e.status !== "completed" && e.status !== "cancelled" && (
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-                      <button className="btn btn-ghost !py-1 !px-2 text-emerald-700" onClick={() => act(e.id, "complete")}>
-                        <Check size={12} /> Done
-                      </button>
-                      <button className="btn btn-ghost !py-1 !px-2" onClick={() => act(e.id, "snooze")}>
-                        <Clock size={12} /> 1h
-                      </button>
-                      <button className="btn btn-ghost !py-1 !px-2 text-red-600" onClick={() => act(e.id, "cancel")}>
-                        <X size={12} /> Cancel
-                      </button>
+              dayEvents.map((e) => {
+                const tone = eventTone(e);
+                return (
+                  <div key={e.id} className={`rounded-xl border border-border/70 p-3 text-sm transition-colors ${tone.card}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${tone.dot}`} />
+                        <b className={`min-w-0 break-words ${e.status === "completed" ? "line-through opacity-60" : ""}`}>{e.title}</b>
+                      </div>
+                      {(e.status || e.type) && <span className={`chip shrink-0 capitalize ${tone.badge}`}>{e.status || e.type}</span>}
                     </div>
-                  )}
-                </div>
-              ))
+                    <p className="mt-0.5 pl-4 text-xs text-muted">{fdate(e.at)}{e.lead_name ? ` · ${e.lead_name}` : ""}</p>
+                    {kind === "tasks" && e.status !== "completed" && e.status !== "cancelled" && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 pl-4 text-xs">
+                        <button className="btn btn-ghost !py-1 !px-2 text-emerald-700 dark:text-emerald-300" onClick={() => act(e.id, "complete")}>
+                          <Check size={12} /> Done
+                        </button>
+                        <button className="btn btn-ghost !py-1 !px-2" onClick={() => act(e.id, "snooze")}>
+                          <Clock size={12} /> 1h
+                        </button>
+                        <button className="btn btn-ghost !py-1 !px-2 text-red-600 dark:text-red-300" onClick={() => act(e.id, "cancel")}>
+                          <X size={12} /> Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             ) : (
               <p className="py-10 text-center text-sm text-muted">No items on this day.</p>
             )}

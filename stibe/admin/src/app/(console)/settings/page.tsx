@@ -28,13 +28,14 @@ const G: Record<string, { title: string; note: string; fields: [string, string][
   },
   smtp: {
     title: "Email / SMTP",
-    note: "Used for password-reset emails (requires recipient to exist as a CRM user on /forgot-password).",
+    note: "Used for password-reset emails (requires recipient to exist as a CRM user on /forgot-password). On Render/Vercel free hosting, use Resend API Key (HTTPS port 443) with From address onboarding@resend.dev (or your verified domain).",
     fields: [
-      ["host", "Host"],
+      ["resend_api_key", "Resend API Key (re_... — HTTPS, works on Render/Vercel)"],
+      ["host", "SMTP Host (VPS only, e.g. smtp.gmail.com)"],
       ["port", "Port (587 / 465)"],
       ["username", "Username"],
       ["password", "Password"],
-      ["from_address", "From address"],
+      ["from_address", "From address (e.g. onboarding@resend.dev)"],
       ["from_name", "From name"],
     ],
   },

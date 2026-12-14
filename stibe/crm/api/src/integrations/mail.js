@@ -2,14 +2,30 @@ import net from "net";
 import tls from "tls";
 import { platform } from "../util.js";
 
-// SMTP client supporting both implicit TLS (port 465) and STARTTLS (port 587)
+// Email client supporting Resend HTTPS API (port 443, Render/Vercel friendly), implicit TLS SMTP (465), and STARTTLS SMTP (587)
 export async function sendMail(to, subject, text) {
   const s = await platform("smtp");
-  if (!s.enabled || !s.host) throw new Error("SMTP not configured (Admin → Settings → Email / SMTP)");
+  if (!s.enabled || (!s.host && !s.resend_api_key)) throw new Error("Email/SMTP not configured (Admin → Settings → Email / SMTP)");
   return sendWithSmtpConfig(s, to, subject, text);
 }
 
 export async function sendWithSmtpConfig(s, to, subject, text) {
+  const resendKey =
+    s.resend_api_key ||
+    ((s.host || "").toLowerCase().includes("resend") || String(s.password || "").startsWith("re_") ? s.password : "");
+  if (resendKey) {
+    const fromAddr = s.from_address || "onboarding@resend.dev";
+    const from = `${s.from_name || "Stibe CRM"} <${fromAddr}>`;
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, text }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.message || j.error?.message || `Resend error (${r.status})`);
+    return true;
+  }
+
   const port = Number(s.port || 465);
   const implicitTls = s.secure === true || port === 465;
 

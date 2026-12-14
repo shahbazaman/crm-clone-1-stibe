@@ -43,7 +43,8 @@ async function handle(req: NextRequest, path: string[]) {
     case "settings": { const key = b; if (!["integrations", "ai", "smtp", "razorpay", "meta", "cloudflare", "google"].includes(key)) return fail("Unknown settings group", 404);
       if (key === "smtp" && c2 === "test" && method === "POST") {
         const s = await platformCfg("smtp");
-        if (!s.host || !s.username || !s.password) return fail("Save SMTP Host, Username, and Password first", 400);
+        const hasResend = Boolean(s.resend_api_key || ((s.host || "").toLowerCase().includes("resend") || String(s.password || "").startsWith("re_")) && s.password);
+        if (!hasResend && (!s.host || !s.username || !s.password)) return fail("Save Resend API Key or SMTP Host, Username, and Password first", 400);
         const to = String(body.to || "").trim();
         if (!to || !to.includes("@")) return fail("Enter a valid recipient email address", 400);
         try {
@@ -61,7 +62,19 @@ async function handle(req: NextRequest, path: string[]) {
   return fail("Not found", 404);
 }
 async function platformCfg(key: string) { const r = await one("SELECT value FROM platform_settings WHERE key=$1", [key]); return r ? (r.value.enc ? decrypt(r.value.enc) : r.value) : {}; }
-function testSendMail(s: any, to: string, subject: string, text: string) {
+async function testSendMail(s: any, to: string, subject: string, text: string) {
+  const resendKey = s.resend_api_key || ((s.host || "").toLowerCase().includes("resend") || String(s.password || "").startsWith("re_") ? s.password : "");
+  if (resendKey) {
+    const fromAddr = s.from_address || "onboarding@resend.dev";
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: `${s.from_name || "Stibe CRM"} <${fromAddr}>`, to: [to], subject, text }),
+    });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.message || j.error?.message || `Resend error (${r.status})`);
+    return true;
+  }
   const port = Number(s.port || 465), implicitTls = s.secure === true || port === 465;
   return new Promise((resolve, reject) => {
     let sock: any = implicitTls ? tls.connect(port, s.host, { servername: s.host }) : net.connect(port, s.host);

@@ -1,4 +1,4 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js";
 const r = Router(); const adm = need("admin", "sub_admin");
 r.get("/general", wrap(async (req, res) => { const t = await one("SELECT company_name,slug,plan,created_at FROM tenants WHERE id=$1", [req.user.tid]); res.json({ company_name: t.company_name, timezone: "Asia/Kolkata", currency: "INR", date_format: "DD/MM/YYYY", ...(await getSetting(req.user.tid, "general")), plan: t.plan, workspace: t.slug, created_at: t.created_at }); }));
 r.put("/general", adm, wrap(async (req, res) => { const { company_name, ...rest } = req.body; if (company_name) await q("UPDATE tenants SET company_name=$1 WHERE id=$2", [company_name, req.user.tid]); await setSetting(req.user.tid, "general", rest); res.json({ ok: true }); }));
@@ -31,9 +31,12 @@ r.post("/exophones", adm, wrap(async (req, res) => res.status(201).json(await on
 r.get("/meta", wrap(async (req, res) => res.json({ connection: await one("SELECT id,user_name,status,created_at FROM meta_connections WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1", [req.user.tid]), pages: await rows("SELECT id,page_id,page_name,is_active FROM page_connections WHERE tenant_id=$1", [req.user.tid]), accounts: await rows("SELECT id,ad_account_id,name,is_active FROM ad_account_connections WHERE tenant_id=$1", [req.user.tid]) })));
 r.post("/meta/connect", adm, wrap(async (req, res) => { const token = req.body.token; if (!token) throw bad("Access token required"); const me = await (await fetch(`https://graph.facebook.com/v21.0/me?access_token=${token}`)).json(); if (me.error) throw bad(me.error.message);
   await q("DELETE FROM meta_connections WHERE tenant_id=$1", [req.user.tid]); await q("INSERT INTO meta_connections(tenant_id,token_enc,user_name) VALUES($1,$2,$3)", [req.user.tid, encrypt({ token }), me.name]);
-  const pages = (await (await fetch(`https://graph.facebook.com/v21.0/me/accounts?access_token=${token}`)).json()).data || []; const accts = (await (await fetch(`https://graph.facebook.com/v21.0/me/adaccounts?fields=name,currency&access_token=${token}`)).json()).data || [];
-  for (const p of pages) await q("INSERT INTO page_connections(tenant_id,page_id,page_name,page_token_enc,is_active) VALUES($1,$2,$3,$4,false) ON CONFLICT DO NOTHING", [req.user.tid, p.id, p.name, encrypt({ token: p.access_token })]);
-  for (const a of accts) await q("INSERT INTO ad_account_connections(tenant_id,ad_account_id,name,currency,is_active) VALUES($1,$2,$3,$4,false) ON CONFLICT DO NOTHING", [req.user.tid, a.id, a.name, a.currency]); res.json({ user: me.name, pages: pages.length, adAccounts: accts.length }); }));
+  const pgJson = await (await fetch(`https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=${token}`)).json();
+  const acJson = await (await fetch(`https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,currency&access_token=${token}`)).json();
+  const pages = pgJson.data || []; const accts = acJson.data || [];
+  for (const p of pages) { const up = await q("UPDATE page_connections SET page_name=$3, page_token_enc=$4 WHERE tenant_id=$1 AND page_id=$2", [req.user.tid, p.id, p.name, encrypt({ token: p.access_token })]); if (!up.rowCount) await q("INSERT INTO page_connections(tenant_id,page_id,page_name,page_token_enc,is_active) VALUES($1,$2,$3,$4,false)", [req.user.tid, p.id, p.name, encrypt({ token: p.access_token })]); }
+  for (const a of accts) { const up = await q("UPDATE ad_account_connections SET name=$3, currency=$4 WHERE tenant_id=$1 AND ad_account_id=$2", [req.user.tid, a.id, a.name, a.currency]); if (!up.rowCount) await q("INSERT INTO ad_account_connections(tenant_id,ad_account_id,name,currency,is_active) VALUES($1,$2,$3,$4,false)", [req.user.tid, a.id, a.name, a.currency]); }
+  res.json({ user: me.name, pages: pages.length, adAccounts: accts.length, pagesError: pgJson.error?.message || null, accountsError: acJson.error?.message || null }); }));
 r.post("/meta/select", adm, wrap(async (req, res) => { const { page_id, ad_account_id } = req.body; if (page_id) { await q("UPDATE page_connections SET is_active=(page_id=$2) WHERE tenant_id=$1", [req.user.tid, page_id]); const pg = await one("SELECT page_token_enc FROM page_connections WHERE tenant_id=$1 AND page_id=$2", [req.user.tid, page_id]);
     if (pg) { const { decrypt } = await import("../crypto.js"); await fetch(`https://graph.facebook.com/v21.0/${page_id}/subscribed_apps`, { method: "POST", body: new URLSearchParams({ subscribed_fields: "leadgen", access_token: decrypt(pg.page_token_enc).token }) }).catch(() => {}); } }
   if (ad_account_id) await q("UPDATE ad_account_connections SET is_active=(ad_account_id=$2) WHERE tenant_id=$1", [req.user.tid, ad_account_id]); res.json({ ok: true }); }));
@@ -42,4 +45,14 @@ r.put("/capi", adm, wrap(async (req, res) => { await q("DELETE FROM capi_stage_m
 r.get("/web-forms", wrap(async (req, res) => res.json(await rows("SELECT * FROM web_forms WHERE tenant_id=$1", [req.user.tid]))));
 r.post("/web-forms", adm, wrap(async (req, res) => res.status(201).json(await one("INSERT INTO web_forms(tenant_id,name,field_map) VALUES($1,$2,$3) RETURNING *", [req.user.tid, req.body.name, req.body.field_map || {}]))));
 r.get("/activity-log", wrap(async (req, res) => res.json(await rows("SELECT * FROM audit_log WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200", [req.user.tid]))));
+r.get("/dial-policy", wrap(async (req, res) => res.json({ ...DEFAULT_DIAL_POLICY, ...(await getSetting(req.user.tid, "dial_policy", {})) })));
+r.put("/dial-policy", adm, wrap(async (req, res) => {
+  const parsed = DialPolicySchema.safeParse(req.body || {});
+  if (!parsed.success) throw bad(parsed.error.issues[0]?.message || "Invalid dial policy");
+  const cur = { ...DEFAULT_DIAL_POLICY, ...(await getSetting(req.user.tid, "dial_policy", {})) };
+  const next = { ...cur, ...parsed.data };
+  await setSetting(req.user.tid, "dial_policy", next);
+  await audit(req, "settings.dial_policy", "dial_policy", req.user.tid);
+  res.json(next);
+}));
 export default r;

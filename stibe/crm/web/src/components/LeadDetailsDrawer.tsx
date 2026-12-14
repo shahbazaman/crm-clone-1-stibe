@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import AudioPlayer from "@/components/AudioPlayer";
+import CallButton from "@/components/CallButton";
 import { SOURCE_LABEL, ago, api, dur, fdate, useApi } from "@/lib/api";
 import { playSound } from "@/lib/sound";
 
@@ -428,6 +429,17 @@ export default function LeadDetailsDrawer({
                     setLocalErr("No phone number saved for this lead.");
                     return;
                   }
+                  const isMobileDialer =
+                    typeof window !== "undefined" &&
+                    (window.matchMedia("(max-width: 767px)").matches ||
+                      window.matchMedia("(pointer: coarse)").matches ||
+                      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ""));
+                  if (isMobileDialer) {
+                    setCallMenuOpen(true);
+                    setSimLogOpen(true);
+                    window.location.href = `tel:${lead.phone}`;
+                    return;
+                  }
                   setCallMenuOpen((v) => !v);
                 }}
                 className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-[13px] font-semibold shadow-2xs transition ${
@@ -472,16 +484,35 @@ export default function LeadDetailsDrawer({
             </div>
 
             {callMenuOpen && (
-              <div className="rounded-2xl border border-border bg-subtle/40 p-3 space-y-2 text-xs">
+              <div className="rounded-2xl border border-border bg-subtle/40 p-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-muted">
-                  <span>Choose Calling Method ({lead.phone})</span>
+                  <span>Dial Lead on Android / Browser ({lead.phone})</span>
                   <button type="button" onClick={() => setCallMenuOpen(false)} className="text-muted hover:text-foreground">
                     <X size={13} />
                   </button>
                 </div>
 
+                {/* Primary: Android Push-to-Dial (website -> FCM -> registered Android phone) */}
+                <CallButton number={lead.phone} name={lead.name} leadId={lead.id} knownLead />
+
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-                  {/* Method 1: Exotel */}
+                  {/* Direct tel: Dialer / SIM Log */}
+                  <a
+                    href={`tel:${lead.phone}`}
+                    onClick={() => {
+                      playSound("click");
+                      setSimLogOpen(true);
+                    }}
+                    className="flex items-center gap-2 rounded-xl border border-border bg-card px-2.5 py-2 text-left font-medium transition hover:bg-subtle"
+                  >
+                    <Smartphone size={14} className="shrink-0 text-emerald-600" />
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-foreground">Direct tel:</div>
+                      <div className="text-[10px] text-muted">Open dialer / log SIM</div>
+                    </div>
+                  </a>
+
+                  {/* Optional: Exotel */}
                   <button
                     type="button"
                     disabled={busy || !methods.data?.exotel?.enabled}
@@ -501,12 +532,12 @@ export default function LeadDetailsDrawer({
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-foreground">Exotel Cloud</div>
                       <div className="text-[10px] text-muted">
-                        {methods.data?.exotel?.enabled ? "Ready · Click-to-call" : "Not configured"}
+                        {methods.data?.exotel?.enabled ? "Ready · Click-to-call" : "Optional / Off"}
                       </div>
                     </div>
                   </button>
 
-                  {/* Method 2: Browser WebRTC */}
+                  {/* Optional: Browser WebRTC */}
                   <button
                     type="button"
                     disabled={busy || !methods.data?.webrtc?.enabled}
@@ -522,26 +553,10 @@ export default function LeadDetailsDrawer({
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-foreground">Browser WebRTC</div>
                       <div className="text-[10px] text-muted">
-                        {methods.data?.webrtc?.enabled ? "Headset · Mic ready" : "Setup in Settings"}
+                        {methods.data?.webrtc?.enabled ? "Headset · Mic ready" : "Optional / Off"}
                       </div>
                     </div>
                   </button>
-
-                  {/* Method 3: Phone Dialer / Android SIM */}
-                  <a
-                    href={`tel:${lead.phone}`}
-                    onClick={() => {
-                      playSound("click");
-                      setSimLogOpen(true);
-                    }}
-                    className="flex items-center gap-2 rounded-xl border border-emerald-300/70 bg-emerald-50/40 px-2.5 py-2 text-left font-medium transition hover:bg-emerald-50 dark:border-emerald-800/60 dark:bg-emerald-950/20"
-                  >
-                    <Smartphone size={14} className="shrink-0 text-emerald-600" />
-                    <div className="min-w-0">
-                      <div className="truncate font-semibold text-emerald-700 dark:text-emerald-300">Android / Phone</div>
-                      <div className="text-[10px] text-muted">Instant tel: SIM dial</div>
-                    </div>
-                  </a>
                 </div>
 
                 {(rtcActive || simLogOpen) && (
@@ -1137,6 +1152,11 @@ export default function LeadDetailsDrawer({
                           {c.call_method && (
                             <span className="rounded-full border border-border bg-subtle px-2 py-0.2 text-[10px] uppercase">
                               {c.call_method === "android_sim" ? "Android SIM" : c.call_method === "webrtc" ? "WebRTC" : "Exotel"}
+                            </span>
+                          )}
+                          {c.dial_requested_by && (
+                            <span className="rounded-full border border-blue-300 bg-blue-50 px-2 py-0.2 text-[10px] font-medium normal-case text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+                              Started from website by {c.dial_requested_by}
                             </span>
                           )}
                         </span>

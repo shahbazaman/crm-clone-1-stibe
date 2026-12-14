@@ -370,7 +370,8 @@ function Meta() {
               try {
                 const r = await api("/settings/meta/connect", { method: "POST", body: { token: tok } });
                 playSound("save");
-                setM(`Connected ${r.user}: ${r.pages} pages, ${r.adAccounts} ad accounts`);
+                const errs = [r.pagesError && `Pages: ${r.pagesError}`, r.accountsError && `Ads: ${r.accountsError}`].filter(Boolean).join(" · ");
+                setM(`Connected ${r.user}: ${r.pages} pages, ${r.adAccounts} ad accounts${errs ? " (" + errs + ")" : ""}`);
                 setTok("");
                 reload();
               } catch (e: any) {
@@ -385,45 +386,57 @@ function Meta() {
         {m && <p className="mt-2 text-xs text-muted">{m}</p>}
       </div>
 
-      {data.pages.length > 0 && (
+      {(data.pages.length > 0 || data.accounts.length > 0) ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-border bg-card p-4">
             <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-muted">Lead-source Page</h4>
-            <div className="space-y-1.5">
-              {data.pages.map((p: any) => (
-                <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    checked={p.is_active}
-                    onChange={() => api("/settings/meta/select", { method: "POST", body: { page_id: p.page_id } }).then(reload)}
-                  />
-                  <span>{p.page_name}</span>
-                </label>
-              ))}
-            </div>
+            {data.pages.length > 0 ? (
+              <div className="space-y-1.5">
+                {data.pages.map((p: any) => (
+                  <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      checked={p.is_active}
+                      onChange={() => api("/settings/meta/select", { method: "POST", body: { page_id: p.page_id } }).then(reload)}
+                    />
+                    <span>{p.page_name}</span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted">No Facebook Pages assigned to this Meta user/system user.</p>
+            )}
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-4">
             <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-muted">Ad Account</h4>
-            <div className="space-y-1.5">
-              {data.accounts.map((a: any) => (
-                <label key={a.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    checked={a.is_active}
-                    onChange={() =>
-                      api("/settings/meta/select", { method: "POST", body: { ad_account_id: a.ad_account_id } }).then(reload)
-                    }
-                  />
-                  <span>
-                    {a.name} ({a.ad_account_id})
-                  </span>
-                </label>
-              ))}
-            </div>
+            {data.accounts.length > 0 ? (
+              <div className="space-y-1.5">
+                {data.accounts.map((a: any) => (
+                  <label key={a.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      checked={a.is_active}
+                      onChange={() =>
+                        api("/settings/meta/select", { method: "POST", body: { ad_account_id: a.ad_account_id } }).then(reload)
+                      }
+                    />
+                    <span>
+                      {a.name} ({a.ad_account_id})
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted">No Ad Accounts assigned to this Meta user/system user.</p>
+            )}
           </div>
         </div>
-      )}
+      ) : data.connection ? (
+        <div className="rounded-2xl border border-amber-300/70 bg-amber-50/50 p-4 text-xs text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
+          <b>0 Pages and 0 Ad Accounts returned by Meta.</b> In Meta Business Manager → <b>System Users → Assign Assets</b>, assign your <b>Facebook Page</b> and <b>Ad Account</b> (Full Control) to this user, generate a token with <code>pages_show_list</code>, <code>leads_retrieval</code>, <code>ads_read</code>, and click <b>Reconnect / Sync</b>.
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -587,8 +600,10 @@ function Panel({ p }: { p: string }) {
     return (
       <Integration
         provider="ai"
-        note="Optional per-workspace override. Platform default is set by the Stibe admin."
+        note="Optional per-workspace override. Supports OpenRouter (sk-or-...), Groq, and Gemini."
         fields={[
+          ["openrouter_key", "OpenRouter API key (sk-or-v1-...)"],
+          ["openrouter_model", "OpenRouter model (e.g. openai/gpt-4o)"],
           ["groq_key", "Groq API key"],
           ["gemini_key", "Gemini API key"],
         ]}
@@ -679,9 +694,241 @@ function WebRtcSettings() {
 
 function AndroidSyncPanel() {
   const { data } = useApi<any>("/calls/methods");
-  if (!data) return <Loading />;
+  const pol = useApi<any>("/settings/dial-policy");
+  const devs = useApi<any[]>("/devices");
+  const [f, setF] = useState<any>(null);
+  const [devName, setDevName] = useState("");
+  const [devSim, setDevSim] = useState("");
+  const [pairedToken, setPairedToken] = useState("");
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    if (pol.data) setF(pol.data);
+  }, [pol.data]);
+
+  if (!data || !f) return <Loading />;
+
+  const readyCount = (devs.data || []).filter((d) => d.dialCapable && d.hasPushToken).length;
+
   return (
-    <div className="space-y-4 text-xs">
+    <div className="space-y-5 text-xs">
+      {/* Click-to-Call Policy Card */}
+      <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-bold text-foreground">Click-to-Call (PC → Android Phone)</div>
+            <p className="text-muted">Push dial commands to registered Android phones via high-priority FCM.</p>
+          </div>
+          <span className="rounded-full border border-border bg-subtle px-2.5 py-0.5 font-semibold text-foreground">
+            {readyCount} phone(s) ready
+          </span>
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-subtle/40 px-3 py-2 font-semibold text-foreground">
+          <input
+            type="checkbox"
+            checked={Boolean(f.enabled)}
+            onChange={(e) => setF({ ...f, enabled: e.target.checked })}
+          />
+          <span>Enable Click-to-Call for workspace</span>
+        </label>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Phone Dial Mode">
+            <select
+              className="input text-xs"
+              value={f.mode || "ask"}
+              onChange={(e) => setF({ ...f, mode: e.target.value })}
+            >
+              <option value="ask">Ask first (1-tap notification — recommended)</option>
+              <option value="auto">Auto-dial immediately on phone</option>
+            </select>
+          </Field>
+
+          <Field label="Default Country (ISO2)">
+            <input
+              className="input text-xs uppercase"
+              maxLength={2}
+              value={f.default_country || "IN"}
+              onChange={(e) => setF({ ...f, default_country: e.target.value.toUpperCase() })}
+            />
+          </Field>
+
+          <Field label="Allowed Countries (comma-separated ISO2, blank = all)">
+            <input
+              className="input text-xs"
+              placeholder="IN,AE,SG"
+              value={(f.allowed_countries || []).join(",")}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  allowed_countries: e.target.value
+                    .split(",")
+                    .map((x) => x.trim().toUpperCase())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </Field>
+
+          <Field label="Blocked Prefixes (comma-separated)">
+            <input
+              className="input text-xs"
+              placeholder="+1900,+449"
+              value={(f.blocked_prefixes || []).join(",")}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  blocked_prefixes: e.target.value
+                    .split(",")
+                    .map((x) => x.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </Field>
+
+          <Field label="Max Calls / Day per User">
+            <input
+              type="number"
+              className="input text-xs"
+              value={f.max_per_day_user ?? 50}
+              onChange={(e) => setF({ ...f, max_per_day_user: Number(e.target.value) || 50 })}
+            />
+          </Field>
+
+          <Field label="Max Calls / Day per Device">
+            <input
+              type="number"
+              className="input text-xs"
+              value={f.max_per_day_device ?? 100}
+              onChange={(e) => setF({ ...f, max_per_day_device: Number(e.target.value) || 100 })}
+            />
+          </Field>
+
+          <Field label="Min Gap Between Calls (seconds)">
+            <input
+              type="number"
+              className="input text-xs"
+              value={f.min_gap_seconds ?? 10}
+              onChange={(e) => setF({ ...f, min_gap_seconds: Number(e.target.value) || 0 })}
+            />
+          </Field>
+
+          <Field label="Recording Match Window (minutes)">
+            <input
+              type="number"
+              className="input text-xs"
+              value={f.recording_match_window_min ?? 30}
+              onChange={(e) => setF({ ...f, recording_match_window_min: Number(e.target.value) || 30 })}
+            />
+          </Field>
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+          <input
+            type="checkbox"
+            checked={Boolean(f.require_known_number)}
+            onChange={(e) => setF({ ...f, require_known_number: e.target.checked })}
+          />
+          <span>Always confirm before dialing from web UI</span>
+        </label>
+
+        <div className="rounded-xl border border-amber-300/70 bg-amber-50/50 p-3 text-[11px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
+          <b>Toll-Fraud & Recording Consent Notice:</b> Emergency and USSD codes are always blocked. Keep daily caps and &quot;Ask first&quot; enabled to prevent accidental dials. Calls placed from your paired Android phone may be recorded — ensure legal recording consent under local regulations.
+        </div>
+
+        <Save
+          label="Save Click-to-Call Policy"
+          onSave={async () => {
+            await api("/settings/dial-policy", { method: "PUT", body: f });
+            pol.reload();
+          }}
+        />
+      </div>
+
+      {/* Pair & Manage Registered Android Phones */}
+      <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+        <div className="text-sm font-bold text-foreground">Registered Android Phones</div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            className="input h-8 flex-1 min-w-40 text-xs"
+            placeholder="Phone label (e.g. Admissions Desk Redmi)"
+            value={devName}
+            onChange={(e) => setDevName(e.target.value)}
+          />
+          <input
+            className="input h-8 w-40 text-xs font-mono"
+            placeholder="SIM no. (optional)"
+            value={devSim}
+            onChange={(e) => setDevSim(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-brand text-xs"
+            onClick={async () => {
+              setMsg("");
+              try {
+                const res = await api<any>("/devices", {
+                  method: "POST",
+                  body: { name: devName.trim(), ...(devSim.trim() ? { simNumber: devSim.trim() } : {}) },
+                });
+                playSound("save");
+                setPairedToken(res.deviceToken);
+                setDevName("");
+                setDevSim("");
+                devs.reload();
+              } catch (e: any) {
+                setMsg("⚠ " + e.message);
+              }
+            }}
+          >
+            Pair Phone
+          </button>
+        </div>
+
+        {msg && <p className="text-red-600">{msg}</p>}
+
+        {pairedToken && (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-3 dark:border-emerald-800 dark:bg-emerald-950/30">
+            <div className="font-semibold text-emerald-800 dark:text-emerald-200">
+              Device Token Created (copy now — shown once):
+            </div>
+            <code className="mt-1 block break-all rounded bg-card p-2 font-mono text-[11px] text-foreground">
+              {pairedToken}
+            </code>
+          </div>
+        )}
+
+        <div className="divide-y divide-border/70">
+          {(devs.data || []).length ? (
+            (devs.data || []).map((d: any) => (
+              <div key={d.id} className="flex items-center justify-between gap-2 py-2">
+                <div>
+                  <div className="font-semibold text-foreground">
+                    {d.name}
+                    {d.simNumber ? <span className="ml-2 font-mono text-[11px] text-muted">{d.simNumber}</span> : null}
+                  </div>
+                  <div className="text-[11px] text-muted">
+                    {d.user_name} · {d.dialCapable && d.hasPushToken ? "FCM ready" : "Waiting for Android app FCM registration"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => api("/devices/" + d.id, { method: "DELETE" }).then(() => devs.reload())}
+                  className="rounded-lg border border-border px-2.5 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                >
+                  Revoke
+                </button>
+              </div>
+            ))
+          ) : (
+            <p className="py-3 text-muted">No Android phones paired yet. Pair a device above or sign in from your Android app.</p>
+          )}
+        </div>
+      </div>
+
+      {/* Cloudflare R2 & Android Sync Contract */}
       <div className="rounded-2xl border border-border bg-subtle/40 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-bold text-foreground">Cloudflare R2 Audio Storage</span>
@@ -701,19 +948,12 @@ function AndroidSyncPanel() {
       </div>
 
       <div className="space-y-2 rounded-2xl border border-border bg-card p-4">
-        <div className="font-bold text-foreground">1. Request R2 Upload URL</div>
+        <div className="font-bold text-foreground">Android App API Contract</div>
         <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
-          POST /api/v1/crm/calls/upload-url · {"{ filename: \"call.m4a\", content_type: \"audio/mp4\" }"}
+          PUT /api/mobile/fcm-token · GET /api/mobile/commands/pending · GET /api/mobile/commands/:id · POST /api/mobile/commands/:id/ack · POST /api/mobile/sync/init
         </code>
-
-        <div className="pt-2 font-bold text-foreground">2. Sync Android SIM Call + Recording Key</div>
         <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
-          POST /api/v1/crm/calls/mobile-ingest · {"{ phone, direction, outcome, duration_sec, started_at, recording_key, transcript, translated_text }"}
-        </code>
-
-        <div className="pt-2 font-bold text-foreground">3. Push AI Transcript / Translation (or Trigger AI Analysis)</div>
-        <code className="block overflow-x-auto rounded-lg bg-subtle p-2 font-mono text-[11px]">
-          POST /api/v1/crm/calls/:id/analyze · {"{ transcript, translated_text, transcript_only?: boolean, async?: boolean }"}
+          POST /api/v1/crm/calls/upload-url · POST /api/v1/crm/calls/mobile-ingest · POST /api/v1/crm/calls/:id/analyze
         </code>
       </div>
     </div>

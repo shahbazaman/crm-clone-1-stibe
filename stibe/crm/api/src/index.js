@@ -3,7 +3,9 @@ import { auth, login, forgot, reset } from "./auth.js"; import { pool } from "./
 import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.js"; import reminders from "./routes/reminders.js"; import calls from "./routes/calls.js"; import whatsapp from "./routes/whatsapp.js";
 import promotions from "./routes/promotions.js"; import payments from "./routes/payments.js"; import trash from "./routes/trash.js"; import team from "./routes/team.js"; import settings from "./routes/settings.js";
 import reports from "./routes/reports.js"; import dashboards from "./routes/dashboards.js"; import ads from "./routes/ads.js"; import webhooks, { publicForms } from "./routes/webhooks.js"; import { search, notif, work, enc, profile } from "./routes/misc.js";
+import mobile from "./routes/mobile.js"; import devices from "./routes/devices.js"; import { validatePushEnv } from "./integrations/pushService.js";
 export const app = express(); app.set("trust proxy", 1);
+validatePushEnv();
 getRedis();
 app.use(cors({ origin: (process.env.WEB_ORIGIN || "http://localhost:3000").split(","), credentials: true }));
 app.use(express.json({ limit: "15mb", verify: (req, _res, buf) => { req.rawBody = buf; } })); app.use(express.urlencoded({ extended: true }));
@@ -12,10 +14,10 @@ const mkLimiter = (windowMs, max, msg) => rateLimit({ windowMs, max, standardHea
 const authLimiter = mkLimiter(15 * 60_000, Number(process.env.AUTH_RATE_LIMIT || 40), "Too many authentication attempts, try again later.");
 const publicLimiter = mkLimiter(60_000, Number(process.env.PUBLIC_RATE_LIMIT || 60), "Rate limit exceeded on public endpoint.");
 const webhookLimiter = mkLimiter(60_000, Number(process.env.WEBHOOK_RATE_LIMIT || 300), "Webhook rate limit exceeded.");
-app.use("/api/webhooks", webhookLimiter, webhooks); app.use("/api/public", publicLimiter, publicForms);
+app.use("/api/webhooks", webhookLimiter, webhooks); app.use("/api/public", publicLimiter, publicForms); app.use("/api/mobile", webhookLimiter, mobile);
 const v = express.Router(); v.use("/auth", authLimiter); v.post("/auth/login", login); v.post("/auth/forgot", forgot); v.post("/auth/reset", reset);
 v.use(auth);
-v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/whatsapp", whatsapp); v.use("/promotions", promotions); v.use("/payments", payments);
+v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/devices", devices); v.use("/whatsapp", whatsapp); v.use("/promotions", promotions); v.use("/payments", payments);
 v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.use("/reports", reports); v.use("/dashboards", dashboards); v.use("/ads", ads);
 v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/enceladus", enc); v.use("/me", profile);
 app.use("/api/v1/crm", v); app.use((_q, res) => res.status(404).json({ error: "Not found" }));

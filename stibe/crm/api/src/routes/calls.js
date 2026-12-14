@@ -1,13 +1,32 @@
 import { Router } from "express";
 import crypto from "crypto";
-import { q, one, rows, wrap, bad, range, logActivity, toCsv, normPhone, getIntegration } from "../util.js";
+import { rateLimit } from "express-rate-limit";
+import { q, one, rows, wrap, bad, audit, range, logActivity, toCsv, normPhone, getIntegration, getSetting } from "../util.js";
 import { isManager } from "../auth.js";
 import { clickToCall, countryGroup } from "../integrations/exotel.js";
 import { ai } from "../integrations/ai.js";
 import { isR2Configured, createUploadPresignedUrl, getR2ObjectStream } from "../storage.js";
 import { enqueueJob } from "../redis.js";
+import { sendDialPush } from "../integrations/pushService.js";
+import {
+  DEFAULT_DIAL_POLICY,
+  DialRequestSchema,
+  canMakeCalls,
+  maskPhone,
+  validateAndNormalizeDialNumber,
+} from "../dialPolicy.js";
+import { FINAL_STATES, lazyExpireCommands, matchCallCommandForRecording } from "./mobile.js";
 
 const r = Router();
+
+const dialRateLimiter = rateLimit({
+  windowMs: 60_000,
+  max: Number(process.env.DIAL_RATE_LIMIT || 10),
+  keyGenerator: (req) => "dial:" + (req.user?.uid || "anon"),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Dial rate limit exceeded (max 10 calls/minute per user)." },
+});
 
 function f(req, alias = "c") {
   const [a, b] = range(req);
@@ -57,11 +76,28 @@ async function resolveOrCreateLead(tid, { leadId, phone, name, direction = "outb
 r.get(
   "/methods",
   wrap(async (req, res) => {
-    const [exo, rtc] = await Promise.all([
+    const isAdmin = ["admin", "sub_admin"].includes(req.user.role);
+    const [exo, rtc, policyRaw, me, devCount] = await Promise.all([
       getIntegration(req.user.tid, "exotel"),
       getIntegration(req.user.tid, "webrtc"),
+      getSetting(req.user.tid, "dial_policy", {}),
+      one("SELECT role, COALESCE(privileges,'{}'::jsonb) privileges FROM users WHERE id=$1", [req.user.uid]),
+      one(
+        `SELECT count(*)::int n FROM mobile_devices
+         WHERE tenant_id=$1 AND revoked=false AND dial_capable=true AND fcm_token IS NOT NULL AND ($2::boolean OR user_id=$3)`,
+        [req.user.tid, isAdmin, req.user.uid]
+      ),
     ]);
+    const policy = { ...DEFAULT_DIAL_POLICY, ...policyRaw };
     res.json({
+      push_dial: {
+        enabled: Boolean(policy.enabled),
+        mode: policy.mode,
+        can_dial: canMakeCalls(me),
+        dialable_devices: devCount?.n || 0,
+        require_known_number: Boolean(policy.require_known_number),
+        default_country: policy.default_country || "IN",
+      },
       exotel: {
         enabled: Boolean(exo.sid && exo.api_key && exo.api_token),
         exophone: exo.exophone || null,
@@ -83,6 +119,207 @@ r.get(
   })
 );
 
+// ---- Android Push Click-to-Call (Website -> API -> FCM data-only -> Android phone) ----
+r.post(
+  "/dial",
+  dialRateLimiter,
+  wrap(async (req, res) => {
+    const tid = req.user.tid;
+    const isAdmin = ["admin", "sub_admin"].includes(req.user.role);
+    const me = await one("SELECT id, full_name, role, COALESCE(privileges,'{}'::jsonb) privileges FROM users WHERE id=$1 AND tenant_id=$2", [req.user.uid, tid]);
+    if (!canMakeCalls(me)) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: "missing make_calls privilege" });
+      throw bad("You do not have Click-to-Call (make_calls) permission", 403);
+    }
+
+    const policy = { ...DEFAULT_DIAL_POLICY, ...(await getSetting(tid, "dial_policy", {})) };
+    if (!policy.enabled) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: "dial policy disabled" });
+      throw bad("Click-to-call is disabled in Settings → Android Call Sync", 403);
+    }
+
+    const parsed = DialRequestSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      throw bad(parsed.error.issues[0]?.message || "Invalid dial request");
+    }
+    const { deviceId, number, contactName, note, leadId, requestId } = parsed.data;
+
+    // Idempotency check (double-click returns existing command without duplicate push)
+    const existing = await one(
+      "SELECT id, device_id AS \"deviceId\", lead_id AS \"leadId\", number, contact_name AS \"contactName\", note, request_id AS \"requestId\", status, reason, expires_at AS \"expiresAt\", sent_at AS \"sentAt\", delivered_at AS \"deliveredAt\", dialing_at AS \"dialingAt\", created_at AS \"createdAt\" FROM call_commands WHERE tenant_id=$1 AND request_id=$2",
+      [tid, requestId]
+    );
+    if (existing) {
+      return res.json(existing);
+    }
+
+    // Validate & normalize E.164 + emergency/USSD + country/prefix policy
+    let normalized;
+    try {
+      normalized = validateAndNormalizeDialNumber(number, policy);
+    } catch (err) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: err.message, number: maskPhone(number) });
+      throw err;
+    }
+
+    // Verify device ownership + capability
+    const dev = await one(
+      "SELECT id, user_id, name, fcm_token, dial_capable, revoked FROM mobile_devices WHERE id=$1 AND tenant_id=$2",
+      [deviceId, tid]
+    );
+    if (!dev || dev.revoked || (!isAdmin && dev.user_id !== req.user.uid)) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: "device not found or unauthorized", deviceId, number: maskPhone(normalized.e164) });
+      throw bad("Dialing device not found", 404);
+    }
+    if (!dev.dial_capable || !dev.fcm_token) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: "device lacks dial capability or push token", deviceId, number: maskPhone(normalized.e164) });
+      throw bad("Selected phone is not ready for Click-to-Call (open the Android app and enable Click-to-call)", 400);
+    }
+
+    // Enforce hard daily caps & min gap
+    const [userToday, devToday, lastCmd] = await Promise.all([
+      one(
+        "SELECT count(*)::int n FROM call_commands WHERE tenant_id=$1 AND requested_by=$2 AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' AND status NOT IN ('cancelled')",
+        [tid, req.user.uid]
+      ),
+      one(
+        "SELECT count(*)::int n FROM call_commands WHERE tenant_id=$1 AND device_id=$2 AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' AND status NOT IN ('cancelled')",
+        [tid, dev.id]
+      ),
+      one(
+        "SELECT created_at FROM call_commands WHERE tenant_id=$1 AND device_id=$2 AND status NOT IN ('cancelled') ORDER BY created_at DESC LIMIT 1",
+        [tid, dev.id]
+      ),
+    ]);
+
+    if ((userToday?.n || 0) >= policy.max_per_day_user) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: "user daily cap reached", number: maskPhone(normalized.e164) });
+      throw bad(`Daily per-user dial cap reached (${policy.max_per_day_user}/day)`, 429);
+    }
+    if ((devToday?.n || 0) >= policy.max_per_day_device) {
+      await audit(req, "call.dial.reject", "call_command", null, { reason: "device daily cap reached", deviceId, number: maskPhone(normalized.e164) });
+      throw bad(`Daily per-device dial cap reached (${policy.max_per_day_device}/day)`, 429);
+    }
+    if (lastCmd?.created_at && policy.min_gap_seconds > 0) {
+      const gapSec = (Date.now() - new Date(lastCmd.created_at).getTime()) / 1000;
+      if (gapSec < policy.min_gap_seconds) {
+        await audit(req, "call.dial.reject", "call_command", null, { reason: "min gap enforced", deviceId, number: maskPhone(normalized.e164) });
+        throw bad(`Wait ${Math.ceil(policy.min_gap_seconds - gapSec)}s before dialing again from this phone`, 429);
+      }
+    }
+
+    // Create queued command (60s expiry)
+    let cmd = await one(
+      `INSERT INTO call_commands(tenant_id,requested_by,device_id,lead_id,number,contact_name,note,request_id,status,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'queued',now() + interval '60 seconds')
+       RETURNING id, device_id AS "deviceId", lead_id AS "leadId", number, contact_name AS "contactName", note, request_id AS "requestId", status, reason, expires_at AS "expiresAt", sent_at AS "sentAt", delivered_at AS "deliveredAt", dialing_at AS "dialingAt", created_at AS "createdAt"`,
+      [tid, req.user.uid, dev.id, leadId || null, normalized.e164, contactName || null, note || null, requestId]
+    );
+
+    // Send data-only FCM push containing ONLY { type: "dial", commandId }
+    const push = await sendDialPush({ commandId: cmd.id, fcmToken: dev.fcm_token });
+    if (push.ok) {
+      cmd = await one(
+        `UPDATE call_commands SET status='sent', sent_at=now(), push_message_id=$1, updated_at=now() WHERE id=$2
+         RETURNING id, device_id AS "deviceId", lead_id AS "leadId", number, contact_name AS "contactName", note, request_id AS "requestId", status, reason, expires_at AS "expiresAt", sent_at AS "sentAt", delivered_at AS "deliveredAt", dialing_at AS "dialingAt", created_at AS "createdAt"`,
+        [push.messageId || null, cmd.id]
+      );
+    } else {
+      if (push.unregistered) {
+        await q("UPDATE mobile_devices SET fcm_token=NULL, dial_capable=false WHERE id=$1", [dev.id]);
+      }
+      cmd = await one(
+        `UPDATE call_commands SET status='failed', reason=$1, updated_at=now() WHERE id=$2
+         RETURNING id, device_id AS "deviceId", lead_id AS "leadId", number, contact_name AS "contactName", note, request_id AS "requestId", status, reason, expires_at AS "expiresAt", sent_at AS "sentAt", delivered_at AS "deliveredAt", dialing_at AS "dialingAt", created_at AS "createdAt"`,
+        [push.reason || "Phone not reachable", cmd.id]
+      );
+    }
+
+    await audit(req, "call.dial.request", "call_command", cmd.id, {
+      deviceId: dev.id,
+      status: cmd.status,
+      number: maskPhone(normalized.e164),
+    });
+
+    res.status(201).json(cmd);
+  })
+);
+
+r.get(
+  "/dial",
+  wrap(async (req, res) => {
+    await lazyExpireCommands({ tenantId: req.user.tid });
+    const isAdmin = ["admin", "sub_admin"].includes(req.user.role);
+    const lim = Math.min(Number(req.query.limit) || 25, 100);
+    const off = (Number(req.query.page) || 0) * lim;
+    const data = await rows(
+      `SELECT c.id, c.device_id AS "deviceId", d.name AS "deviceName", c.lead_id AS "leadId",
+       c.requested_by AS "requestedBy", u.full_name AS "requesterName",
+       c.number, c.contact_name AS "contactName", c.status, c.reason,
+       c.expires_at AS "expiresAt", c.sent_at AS "sentAt", c.delivered_at AS "deliveredAt", c.dialing_at AS "dialingAt", c.created_at AS "createdAt"
+       FROM call_commands c
+       JOIN mobile_devices d ON d.id=c.device_id
+       JOIN users u ON u.id=c.requested_by
+       WHERE c.tenant_id=$1 AND ($2::boolean OR c.requested_by=$3)
+       ORDER BY c.created_at DESC LIMIT $4 OFFSET $5`,
+      [req.user.tid, isAdmin, req.user.uid, lim, off]
+    );
+    const total = (
+      await one(
+        "SELECT count(*)::int n FROM call_commands WHERE tenant_id=$1 AND ($2::boolean OR requested_by=$3)",
+        [req.user.tid, isAdmin, req.user.uid]
+      )
+    ).n;
+    res.json({
+      data: data.map((row) => ({
+        ...row,
+        number: isAdmin || row.requestedBy === req.user.uid ? row.number : maskPhone(row.number),
+      })),
+      total,
+    });
+  })
+);
+
+r.get(
+  "/dial/:id",
+  wrap(async (req, res) => {
+    await lazyExpireCommands({ tenantId: req.user.tid, commandId: req.params.id });
+    const isAdmin = ["admin", "sub_admin"].includes(req.user.role);
+    const cmd = await one(
+      `SELECT c.id, c.device_id AS "deviceId", d.name AS "deviceName", c.lead_id AS "leadId",
+       c.requested_by AS "requestedBy", c.number, c.contact_name AS "contactName", c.note, c.request_id AS "requestId",
+       c.status, c.reason, c.expires_at AS "expiresAt", c.sent_at AS "sentAt", c.delivered_at AS "deliveredAt", c.dialing_at AS "dialingAt", c.created_at AS "createdAt"
+       FROM call_commands c
+       JOIN mobile_devices d ON d.id=c.device_id
+       WHERE c.id=$1 AND c.tenant_id=$2 AND ($3::boolean OR c.requested_by=$4)`,
+      [req.params.id, req.user.tid, isAdmin, req.user.uid]
+    );
+    if (!cmd) throw bad("Dial command not found", 404);
+    res.json(cmd);
+  })
+);
+
+r.post(
+  "/dial/:id/cancel",
+  wrap(async (req, res) => {
+    await lazyExpireCommands({ tenantId: req.user.tid, commandId: req.params.id });
+    const isAdmin = ["admin", "sub_admin"].includes(req.user.role);
+    const cmd = await one(
+      "SELECT * FROM call_commands WHERE id=$1 AND tenant_id=$2 AND ($3::boolean OR requested_by=$4)",
+      [req.params.id, req.user.tid, isAdmin, req.user.uid]
+    );
+    if (!cmd) throw bad("Dial command not found", 404);
+    if (FINAL_STATES.has(cmd.status) || !["queued", "sent", "delivered"].includes(cmd.status)) {
+      throw bad(`Cannot cancel command in state '${cmd.status}'`, 409);
+    }
+    const upd = await one(
+      "UPDATE call_commands SET status='cancelled', reason='Cancelled by user', updated_at=now() WHERE id=$1 RETURNING id, status, reason",
+      [cmd.id]
+    );
+    res.json(upd);
+  })
+);
+
 r.get(
   "/",
   wrap(async (req, res) => {
@@ -94,10 +331,13 @@ r.get(
        (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
        (c.transcript IS NOT NULL AND c.transcript<>'') has_transcript,
        c.transcript,c.translated_text,c.analysis_status,c.analysis,
+       c.call_command_id, req_u.full_name AS dial_requested_by,
        l.id lead_id,l.name lead_name,u.full_name agent_name
        FROM exotel_call_logs c
        LEFT JOIN leads l ON l.id=c.lead_id
        LEFT JOIN users u ON u.id=c.agent_id
+       LEFT JOIN call_commands cc ON cc.id=c.call_command_id
+       LEFT JOIN users req_u ON req_u.id=cc.requested_by
        WHERE ${w} ORDER BY c.started_at DESC LIMIT ${lim} OFFSET ${off}`,
       p
     );
@@ -297,6 +537,7 @@ r.post(
       transcript,
       translated_text,
       notes,
+      call_request_id,
       analyze = false,
     } = req.body || {};
     if (!phone && !lead_id) throw bad("phone or lead_id required");
@@ -306,10 +547,17 @@ r.post(
     const agentNo = normPhone(me?.phone || "mobile-sim");
     const durSec = Math.max(0, Number(duration_sec) || 0);
     const analysisStatus = transcript ? "transcribed" : "none";
+    const dialPol = { ...DEFAULT_DIAL_POLICY, ...(await getSetting(req.user.tid, "dial_policy", {})) };
+    const matchedCmd = await matchCallCommandForRecording({
+      tid: req.user.tid,
+      phone: targetNo,
+      callRequestId: call_request_id || null,
+      windowMinutes: dialPol.recording_match_window_min,
+    });
 
     const mob = await one(
-      `INSERT INTO mobile_call_logs(tenant_id,agent_id,lead_id,number,direction,outcome,duration_sec,started_at,recording_key,recording_url,transcript,translated_text,notes)
-       VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()),$9,$10,$11,$12,$13) RETURNING id`,
+      `INSERT INTO mobile_call_logs(tenant_id,agent_id,lead_id,number,direction,outcome,duration_sec,started_at,recording_key,recording_url,transcript,translated_text,notes,call_command_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()),$9,$10,$11,$12,$13,$14) RETURNING id`,
       [
         req.user.tid,
         req.user.uid,
@@ -324,12 +572,13 @@ r.post(
         transcript || null,
         translated_text || null,
         notes || null,
+        matchedCmd?.id || null,
       ]
     );
 
     const callRow = await one(
-      `INSERT INTO exotel_call_logs(tenant_id,call_sid,lead_id,agent_id,call_method,direction,from_number,to_number,outcome,duration_sec,recording_key,recording_url,transcript,translated_text,country_group,started_at,analysis_status,raw)
-       VALUES($1,$2,$3,$4,'android_sim',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::timestamptz,now()),$16,$17)
+      `INSERT INTO exotel_call_logs(tenant_id,call_sid,lead_id,agent_id,call_method,direction,from_number,to_number,outcome,duration_sec,recording_key,recording_url,transcript,translated_text,country_group,started_at,analysis_status,call_command_id,raw)
+       VALUES($1,$2,$3,$4,'android_sim',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::timestamptz,now()),$16,$17,$18)
        RETURNING *`,
       [
         req.user.tid,
@@ -348,6 +597,7 @@ r.post(
         countryGroup(targetNo),
         started_at || null,
         analysisStatus,
+        matchedCmd?.id || null,
         notes ? JSON.stringify({ notes, mobile_log_id: mob.id }) : JSON.stringify({ mobile_log_id: mob.id }),
       ]
     );

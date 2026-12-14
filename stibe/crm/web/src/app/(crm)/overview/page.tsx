@@ -47,7 +47,7 @@ export default function Overview() {
   const arcLen = 270.17;
   const closedDash = (arcLen * Math.min(100, Math.max(0, d.conversion || 0))) / 100;
 
-  const top3Stages = [...(d.funnel || [])].slice(0, 3);
+  const top6Stages = [...(d.funnel || [])].slice(0, 6);
   const lb = d.leaderboard || [];
   const rc = d.recent_calls || [];
 
@@ -141,7 +141,7 @@ export default function Overview() {
             arrow
             idx={1}
             icon={<Kanban size={16} />}
-            iconClass="bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300"
+            iconClass="bg-blue-100 text-blue-600 ring-1 ring-blue-200/70 group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 dark:bg-blue-950/70 dark:text-blue-300 dark:ring-blue-900"
             label="Open Pipeline"
             value={(d.open_pipeline ?? 0).toLocaleString()}
             pill={
@@ -158,7 +158,7 @@ export default function Overview() {
             arrow
             idx={2}
             icon={<Percent size={16} />}
-            iconClass="bg-emerald-500 text-white"
+            iconClass="bg-emerald-500 text-white ring-1 ring-emerald-500/40 group-hover:bg-emerald-600 group-hover:ring-emerald-600"
             label="Conversion"
             value={`${d.conversion}%`}
             pill={
@@ -175,7 +175,7 @@ export default function Overview() {
             arrow
             idx={3}
             icon={<Phone size={16} />}
-            iconClass="bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-300"
+            iconClass="bg-sky-100 text-sky-600 ring-1 ring-sky-200/70 group-hover:bg-sky-600 group-hover:text-white group-hover:ring-sky-600 dark:bg-sky-950/70 dark:text-sky-300 dark:ring-sky-900"
             label="Total Calls"
             value={d.calls.total}
             pill={
@@ -192,7 +192,7 @@ export default function Overview() {
             arrow
             idx={4}
             icon={<Clock size={16} />}
-            iconClass="bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-300"
+            iconClass="bg-amber-100 text-amber-600 ring-1 ring-amber-200/70 group-hover:bg-amber-500 group-hover:text-white group-hover:ring-amber-500 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-900"
             label="Talk Time"
             value={dur(d.calls.talk)}
             pill={
@@ -209,7 +209,7 @@ export default function Overview() {
             arrow
             idx={5}
             icon={<TrendingUp size={16} />}
-            iconClass="bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-300"
+            iconClass="bg-teal-100 text-teal-600 ring-1 ring-teal-200/70 group-hover:bg-teal-600 group-hover:text-white group-hover:ring-teal-600 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-900"
             label="Revenue"
             value={inr(d.revenue)}
             pill={
@@ -388,24 +388,27 @@ export default function Overview() {
       {/* 6 Quick Link Pills Strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {[
-          ["/leads", "Leads", Users, "text-blue-600 bg-blue-50 dark:bg-blue-950/60 dark:text-blue-300"],
-          ["/messages", "Messages", MessageSquare, "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300"],
-          ["/pipeline", "Pipeline", Kanban, "text-amber-600 bg-amber-50 dark:bg-amber-950/60 dark:text-amber-300"],
-          ["/calls", "Calls", Phone, "text-sky-600 bg-sky-50 dark:bg-sky-950/60 dark:text-sky-300"],
-          ["/reminders", "Tasks", SquareCheckBig, "text-rose-600 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-300"],
-          ["/reports", "Reports", BarChart3, "text-teal-600 bg-teal-50 dark:bg-teal-950/60 dark:text-teal-300"],
+          ["/leads", "Leads", Users, "text-blue-600 bg-blue-100 ring-1 ring-blue-200/70 group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 dark:bg-blue-950/70 dark:text-blue-300 dark:ring-blue-900"],
+          ["/messages", "Messages", MessageSquare, "text-emerald-600 bg-emerald-100 ring-1 ring-emerald-200/70 group-hover:bg-emerald-600 group-hover:text-white group-hover:ring-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300 dark:ring-emerald-900"],
+          ["/pipeline", "Pipeline", Kanban, "text-amber-600 bg-amber-100 ring-1 ring-amber-200/70 group-hover:bg-amber-500 group-hover:text-white group-hover:ring-amber-500 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-900"],
+          ["/calls", "Calls", Phone, "text-sky-600 bg-sky-100 ring-1 ring-sky-200/70 group-hover:bg-sky-600 group-hover:text-white group-hover:ring-sky-600 dark:bg-sky-950/70 dark:text-sky-300 dark:ring-sky-900"],
+          ["/reminders", "Tasks", SquareCheckBig, "text-rose-600 bg-rose-100 ring-1 ring-rose-200/70 group-hover:bg-rose-600 group-hover:text-white group-hover:ring-rose-600 dark:bg-rose-950/70 dark:text-rose-300 dark:ring-rose-900"],
+          ["/reports", "Reports", BarChart3, "text-teal-600 bg-teal-100 ring-1 ring-teal-200/70 group-hover:bg-teal-600 group-hover:text-white group-hover:ring-teal-600 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-900"],
         ].map(([href, label, Icon, cls]: any) => {
           const I2 = Icon;
           return (
             <Link
               key={href}
               href={href}
-              className="bento bento-interactive group flex items-center gap-2.5 !rounded-2xl px-3.5 py-3 text-sm font-semibold"
+              className="bento bento-interactive group flex items-center justify-between gap-2 !rounded-2xl px-3.5 py-3 text-sm font-semibold"
             >
-              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl transition-transform duration-150 group-hover:scale-105 ${cls}`}>
-                <I2 size={16} />
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl transition-all duration-200 group-hover:scale-110 group-hover:shadow-sm ${cls}`}>
+                  <I2 size={16} />
+                </span>
+                <span className="truncate">{label}</span>
               </span>
-              <span className="truncate">{label}</span>
+              <ChevronRight size={14} className="shrink-0 text-muted/40 transition-all duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
             </Link>
           );
         })}
@@ -470,17 +473,21 @@ export default function Overview() {
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               {[
-                [d.new_leads, "New in period"],
-                [(d.open_pipeline ?? 0).toLocaleString(), "Open pipeline"],
-                [d.closed, "Closed"],
-                [`${d.conversion}%`, "Conversion"],
-                [d.new_enquiry, "New enquiry"],
-                [inr(d.revenue), "Revenue"],
-              ].map(([val, lbl]) => (
-                <div key={String(lbl)} className="rounded-2xl border border-border/60 bg-subtle/70 p-3 transition-colors hover:bg-subtle">
-                  <div className="font-mono text-lg font-extrabold tabular-nums">{val}</div>
-                  <div className="text-xs text-muted">{lbl}</div>
-                </div>
+                [d.new_leads, "New in period", "/leads"],
+                [(d.open_pipeline ?? 0).toLocaleString(), "Open pipeline", "/pipeline"],
+                [d.closed, "Closed", "/leads"],
+                [`${d.conversion}%`, "Conversion", "/reports"],
+                [d.new_enquiry, "New enquiry", "/leads"],
+                [inr(d.revenue), "Revenue", "/fee-payments"],
+              ].map(([val, lbl, to]) => (
+                <Link
+                  key={String(lbl)}
+                  href={String(to)}
+                  className="block rounded-2xl border border-border/60 bg-subtle/75 p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:hover:bg-zinc-800/90"
+                >
+                  <div className="font-mono text-xl font-extrabold tabular-nums text-foreground">{val}</div>
+                  <div className="mt-0.5 text-xs text-muted">{lbl}</div>
+                </Link>
               ))}
             </div>
           </div>
@@ -505,15 +512,19 @@ export default function Overview() {
                     />
                   ))}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {top3Stages.map((s: any) => (
-                <div key={s.slug} className="rounded-xl border border-border/60 bg-subtle/50 p-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {top6Stages.map((s: any) => (
+                <Link
+                  key={s.slug}
+                  href={`/leads?stage=${encodeURIComponent(s.slug)}`}
+                  className="block rounded-2xl border border-border/80 bg-card px-3 py-2.5 shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:border-foreground/30 hover:shadow-sm dark:bg-zinc-900/80 dark:hover:bg-zinc-800"
+                >
                   <div className="flex items-center gap-1.5 text-[11px] text-muted">
-                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
-                    <span className="truncate">{s.label}</span>
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
+                    <span className="truncate font-medium">{s.label}</span>
                   </div>
-                  <div className="mt-0.5 pl-3.5 font-mono text-xs font-bold tabular-nums">{s.n}</div>
-                </div>
+                  <div className="mt-1 pl-4 font-mono text-sm font-extrabold tabular-nums text-foreground">{s.n}</div>
+                </Link>
               ))}
             </div>
           </div>
@@ -534,15 +545,19 @@ export default function Overview() {
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             {[
-              [d.reminders.pending ?? d.reminders.overdue + d.reminders.due_today, "Pending"],
-              [d.reminders.due_today, "Due today"],
-              [d.reminders.overdue, "Overdue"],
-              [d.reminders.followups_today ?? d.reminders.due_today, "Follow-ups today"],
-            ].map(([val, lbl]) => (
-              <div key={String(lbl)} className="rounded-2xl border border-border/60 bg-subtle/70 p-3.5 transition-colors hover:bg-subtle">
-                <div className="font-mono text-xl font-extrabold tabular-nums">{val}</div>
+              [d.reminders.pending ?? d.reminders.overdue + d.reminders.due_today, "Pending", "/reminders?status=pending"],
+              [d.reminders.due_today, "Due today", "/reminders"],
+              [d.reminders.overdue, "Overdue", "/reminders?filter=overdue"],
+              [d.reminders.followups_today ?? d.reminders.due_today, "Follow-ups today", "/reminders?type=follow_up"],
+            ].map(([val, lbl, to]) => (
+              <Link
+                key={String(lbl)}
+                href={String(to)}
+                className="block rounded-2xl border border-border/60 bg-subtle/75 p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:hover:bg-zinc-800/90"
+              >
+                <div className="font-mono text-xl font-extrabold tabular-nums text-foreground">{val}</div>
                 <div className="mt-0.5 text-xs text-muted">{lbl}</div>
-              </div>
+              </Link>
             ))}
           </div>
         </section>
@@ -563,15 +578,19 @@ export default function Overview() {
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               {[
-                [d.reminders.meetings_7d ?? 0, "Meetings (7d)"],
-                [d.whatsapp.inbound ?? 0, "WA Inbound"],
-                [d.whatsapp.outbound ?? 0, "WA Outbound"],
-                [d.whatsapp.conversations ?? 0, "Conversations"],
-              ].map(([val, lbl]) => (
-                <div key={String(lbl)} className="rounded-2xl border border-border/60 bg-subtle/70 p-3.5 transition-colors hover:bg-subtle">
-                  <div className="font-mono text-xl font-extrabold tabular-nums">{val}</div>
+                [d.reminders.meetings_7d ?? 0, "Meetings (7d)", "/calendar"],
+                [d.whatsapp.inbound ?? 0, "WA Inbound", "/messages"],
+                [d.whatsapp.outbound ?? 0, "WA Outbound", "/messages"],
+                [d.whatsapp.conversations ?? 0, "Conversations", "/messages"],
+              ].map(([val, lbl, to]) => (
+                <Link
+                  key={String(lbl)}
+                  href={String(to)}
+                  className="block rounded-2xl border border-border/60 bg-subtle/75 p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:hover:bg-zinc-800/90"
+                >
+                  <div className="font-mono text-xl font-extrabold tabular-nums text-foreground">{val}</div>
                   <div className="mt-0.5 text-xs text-muted">{lbl}</div>
-                </div>
+                </Link>
               ))}
             </div>
           </div>

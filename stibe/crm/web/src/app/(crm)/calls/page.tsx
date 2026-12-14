@@ -2,11 +2,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone } from "lucide-react";
-import { PageHeader, Kpi, Card, RangeBar, rq, Table, Pager, Loading, Modal, Field, ErrorBox } from "@/components/ui";
+import { PageHeader, Kpi, Card, RangeBar, rq, Table, Pager, Loading, Modal, Field, ErrorBox, Tabs } from "@/components/ui";
 import { useApi, api, dur, fdate, download } from "@/lib/api";
 import { playSound } from "@/lib/sound";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import AudioPlayer from "@/components/AudioPlayer";
+import CallButton from "@/components/CallButton";
 
 const METHOD_LABEL: Record<string, string> = {
   exotel: "Exotel Cloud",
@@ -20,6 +21,9 @@ export default function Calls() {
   const [out, setOut] = useState("");
   const [dir, setDir] = useState("");
   const [method, setMethod] = useState("");
+  const [logTab, setLogTab] = useState("logs");
+  const [dialPage, setDialPage] = useState(0);
+  const [quickNum, setQuickNum] = useState("");
   const [logModal, setLogModal] = useState(false);
   const [viewCall, setViewCall] = useState<any>(null);
   const [err, setErr] = useState("");
@@ -27,6 +31,7 @@ export default function Calls() {
   const r = rq(range);
   const s = useApi<any>("/calls/summary?" + r);
   const methods = useApi<any>("/calls/methods");
+  const dialHist = useApi<any>(logTab === "dial_history" ? `/calls/dial?page=${dialPage}` : null);
   const l = useApi<any>(
     `/calls?${r}&page=${page}${out ? "&outcome=" + encodeURIComponent(out) : ""}${dir ? "&direction=" + encodeURIComponent(dir) : ""}${method ? "&method=" + encodeURIComponent(method) : ""}`
   );
@@ -56,27 +61,45 @@ export default function Calls() {
       />
       <ErrorBox msg={err} />
       {methods.data && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
-            <PhoneCall size={12} className="text-blue-600" />
-            <span>Exotel:</span>
-            <b>{methods.data.exotel?.enabled ? "Active" : "Not configured"}</b>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
-            <Headphones size={12} className="text-violet-600" />
-            <span>WebRTC:</span>
-            <b>{methods.data.webrtc?.enabled ? "Active" : "Setup in Settings"}</b>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50/50 px-3 py-1 dark:border-emerald-800 dark:bg-emerald-950/30">
-            <Smartphone size={12} className="text-emerald-600" />
-            <span>Android SIM Sync:</span>
-            <b>Ready ({methods.data.android_sim?.r2_ready ? "R2 connected" : "API ready"})</b>
-          </span>
-          {(s.data.methods || []).map((m: any) => (
-            <span key={m.method} className="rounded-full bg-subtle px-2.5 py-1 font-mono text-[11px] text-muted">
-              {METHOD_LABEL[m.method] || m.method}: {m.total}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50/50 px-3 py-1 dark:border-emerald-800 dark:bg-emerald-950/30">
+              <Smartphone size={12} className="text-emerald-600" />
+              <span>Android Click-to-Call:</span>
+              <b>
+                {methods.data.push_dial?.enabled
+                  ? `${methods.data.push_dial.dialable_devices} phone(s) ready`
+                  : "Disabled"}
+              </b>
             </span>
-          ))}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
+              <span>R2 Storage:</span>
+              <b>{methods.data.android_sim?.r2_ready ? "Connected" : "Setup"}</b>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
+              <PhoneCall size={12} className="text-blue-600" />
+              <span>Exotel:</span>
+              <b>{methods.data.exotel?.enabled ? "Active" : "Off"}</b>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
+              <Headphones size={12} className="text-violet-600" />
+              <span>WebRTC:</span>
+              <b>{methods.data.webrtc?.enabled ? "Active" : "Off"}</b>
+            </span>
+          </div>
+          <div className="flex w-full items-start gap-2 sm:w-auto">
+            <input
+              className="input h-9 w-full sm:w-44 text-xs"
+              placeholder="Quick dial (+91...)"
+              value={quickNum}
+              onChange={(e) => setQuickNum(e.target.value)}
+            />
+            {quickNum.trim().length >= 3 && (
+              <div className="w-48">
+                <CallButton number={quickNum.trim()} knownLead={false} compact onStateChange={() => dialHist.reload()} />
+              </div>
+            )}
+          </div>
         </div>
       )}
       <RangeBar value={range} onChange={setRange} options={["today", "yesterday", "7d", "30d", "month", "90d", "all"]} />
@@ -144,55 +167,88 @@ export default function Calls() {
       </Card>
 
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold">Call Log</h3>
-          <div className="flex flex-wrap gap-2">
-            <select className="input w-full sm:max-w-40" value={method} onChange={(e) => setMethod(e.target.value)}>
-              <option value="">All methods</option>
-              <option value="exotel">Exotel Cloud</option>
-              <option value="webrtc">Browser WebRTC</option>
-              <option value="android_sim">Android SIM</option>
-            </select>
-            <select className="input w-full sm:max-w-40" value={out} onChange={(e) => setOut(e.target.value)}>
-              <option value="">All outcomes</option>
-              {["connected", "no answer", "busy", "failed"].map((o) => <option key={o}>{o}</option>)}
-            </select>
-            <select className="input w-full sm:max-w-40" value={dir} onChange={(e) => setDir(e.target.value)}>
-              <option value="">In + out</option>
-              <option value="inbound">Inbound</option>
-              <option value="outbound">Outbound</option>
-            </select>
-          </div>
-        </div>
-        <Table
-          cols={["Time", "Lead", "Agent", "Method", "Direction", "Outcome", "Duration", "Recording / AI"]}
-          empty="No calls match. Log calls from Lead Details, connect Exotel/WebRTC, or sync from your Android app."
-          rows={(l.data?.data || []).map((c: any) => [
-            fdate(c.started_at),
-            c.lead_id ? (
-              <Link key="ln" href={`/leads?lead=${c.lead_id}`} className="font-semibold text-brand hover:underline">
-                {c.lead_name || c.to_number}
-              </Link>
-            ) : (
-              c.lead_name || c.to_number
-            ),
-            c.agent_name || "—",
-            <span key="m" className="chip text-[11px]">{METHOD_LABEL[c.call_method] || c.call_method || "Exotel"}</span>,
-            c.direction,
-            <span key="o" className="chip">{c.outcome}</span>,
-            dur(c.duration_sec),
-            <div key="rec" className="flex flex-wrap items-center gap-1.5">
-              {c.has_recording ? <AudioPlayer id={c.id} /> : null}
-              {c.has_transcript && (
-                <button className="btn btn-ghost px-2 py-1 text-xs" onClick={() => setViewCall(c)}>
-                  Transcript
-                </button>
-              )}
-              {!c.has_recording && !c.has_transcript && "—"}
-            </div>,
-          ])}
+        <Tabs
+          value={logTab}
+          onChange={setLogTab}
+          tabs={[
+            { id: "logs", label: "Call Log" },
+            { id: "dial_history", label: "Dial History" },
+          ]}
         />
-        <Pager page={page} total={l.data?.total || 0} per={50} set={setPage} />
+        {logTab === "logs" ? (
+          <>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <select className="input w-full sm:max-w-40" value={method} onChange={(e) => setMethod(e.target.value)}>
+                <option value="">All methods</option>
+                <option value="exotel">Exotel Cloud</option>
+                <option value="webrtc">Browser WebRTC</option>
+                <option value="android_sim">Android SIM</option>
+              </select>
+              <select className="input w-full sm:max-w-40" value={out} onChange={(e) => setOut(e.target.value)}>
+                <option value="">All outcomes</option>
+                {["connected", "no answer", "busy", "failed"].map((o) => <option key={o}>{o}</option>)}
+              </select>
+              <select className="input w-full sm:max-w-40" value={dir} onChange={(e) => setDir(e.target.value)}>
+                <option value="">In + out</option>
+                <option value="inbound">Inbound</option>
+                <option value="outbound">Outbound</option>
+              </select>
+            </div>
+            <Table
+              cols={["Time", "Lead", "Agent", "Method", "Direction", "Outcome", "Duration", "Recording / AI"]}
+              empty="No calls match. Click Call on any lead or sync from your Android app."
+              rows={(l.data?.data || []).map((c: any) => [
+                fdate(c.started_at),
+                c.lead_id ? (
+                  <Link key="ln" href={`/leads?lead=${c.lead_id}`} className="font-semibold text-brand hover:underline">
+                    {c.lead_name || c.to_number}
+                  </Link>
+                ) : (
+                  c.lead_name || c.to_number
+                ),
+                c.agent_name || "—",
+                <div key="m" className="flex flex-wrap gap-1">
+                  <span className="chip text-[11px]">{METHOD_LABEL[c.call_method] || c.call_method || "Exotel"}</span>
+                  {c.dial_requested_by && (
+                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                      Started from website by {c.dial_requested_by}
+                    </span>
+                  )}
+                </div>,
+                c.direction,
+                <span key="o" className="chip">{c.outcome}</span>,
+                dur(c.duration_sec),
+                <div key="rec" className="flex flex-wrap items-center gap-1.5">
+                  {c.has_recording ? <AudioPlayer id={c.id} /> : null}
+                  {c.has_transcript && (
+                    <button className="btn btn-ghost px-2 py-1 text-xs" onClick={() => setViewCall(c)}>
+                      Transcript
+                    </button>
+                  )}
+                  {!c.has_recording && !c.has_transcript && "—"}
+                </div>,
+              ])}
+            />
+            <Pager page={page} total={l.data?.total || 0} per={50} set={setPage} />
+          </>
+        ) : (
+          <>
+            <Table
+              cols={["Time", "Number", "Contact", "Device", "Requested By", "Status", "Reason"]}
+              empty="No Click-to-Call commands sent yet."
+              rows={(dialHist.data?.data || []).map((c: any) => [
+                fdate(c.createdAt),
+                <span key="num" className="font-mono text-xs">{c.number}</span>,
+                c.contactName || "—",
+                c.deviceName,
+                c.requesterName,
+                <span key="st" className="chip text-[11px] capitalize">{c.status}</span>,
+                <span key="rs" className="text-xs text-muted">{c.reason || "—"}</span>,
+              ])}
+            />
+            <Pager page={dialPage} total={dialHist.data?.total || 0} per={25} set={setDialPage} />
+          </>
+        )}
       </div>
 
       <Modal open={logModal} onClose={() => setLogModal(false)} title="Log WebRTC / Android SIM Call">

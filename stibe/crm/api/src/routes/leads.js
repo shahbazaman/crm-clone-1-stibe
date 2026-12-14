@@ -63,7 +63,13 @@ r.get("/:id", wrap(async (req, res) => {
   const [activities, notes, calls, tasks, repeat] = await Promise.all([
     rows("SELECT a.*, u.full_name user_name FROM activities a LEFT JOIN users u ON u.id=a.user_id WHERE a.lead_id=$1 ORDER BY a.created_at DESC LIMIT 200", [l.id]),
     rows("SELECT n.*, u.full_name user_name FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.lead_id=$1 ORDER BY n.created_at DESC", [l.id]),
-    rows("SELECT id,direction,COALESCE(call_method,'exotel') call_method,outcome,duration_sec,started_at,(recording_url IS NOT NULL OR recording_key IS NOT NULL) has_recording,transcript,translated_text,analysis_status,analysis FROM exotel_call_logs WHERE lead_id=$1 ORDER BY started_at DESC", [l.id]),
+    rows(`SELECT c.id,c.direction,COALESCE(c.call_method,'exotel') call_method,c.outcome,c.duration_sec,c.started_at,
+      (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,c.transcript,c.translated_text,c.analysis_status,c.analysis,
+      c.call_command_id, req_u.full_name AS dial_requested_by
+      FROM exotel_call_logs c
+      LEFT JOIN call_commands cc ON cc.id=c.call_command_id
+      LEFT JOIN users req_u ON req_u.id=cc.requested_by
+      WHERE c.lead_id=$1 ORDER BY c.started_at DESC`, [l.id]),
     rows("SELECT r.*, u.full_name assignee_name FROM reminders r LEFT JOIN users u ON u.id=r.assigned_to WHERE r.lead_id=$1 AND r.tenant_id=$2 ORDER BY r.due_at ASC", [l.id, req.user.tid]),
     l.phone ? one("SELECT count(*)::int count, max(created_at) last_at FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND phone=$2 AND id<>$3", [req.user.tid, l.phone, l.id]) : Promise.resolve({ count: 0, last_at: null }),
   ]);

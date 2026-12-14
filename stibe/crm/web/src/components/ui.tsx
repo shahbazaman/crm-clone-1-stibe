@@ -69,8 +69,8 @@ export const Kpi = ({
       <div className="relative z-10 mb-3 flex items-start justify-between gap-2">
         {icon ? (
           <span
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105 ${
-              dark ? "bg-white/14 text-white ring-1 ring-white/15" : iconClass
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 group-hover:scale-110 group-hover:shadow-sm ${
+              dark ? "bg-white/15 text-white ring-1 ring-white/20 group-hover:bg-white group-hover:text-zinc-950" : iconClass
             }`}
           >
             {icon}

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"; import jwt from "jsonwebtoken"; import bcrypt from "bcryptjs"; import os from "os";
+import { NextRequest, NextResponse } from "next/server"; import jwt from "jsonwebtoken"; import bcrypt from "bcryptjs"; import os from "os"; import net from "net"; import tls from "tls";
 import { pool, q, one, rows } from "@/lib/db"; import { encrypt, decrypt } from "@/lib/crypto";
 export const runtime = "nodejs"; export const dynamic = "force-dynamic";
 const SECRET = () => process.env.JWT_SECRET || "dev-secret-change-me"; const J = (d: any, s = 200) => NextResponse.json(d, { status: s }); const fail = (m: string, s = 400) => J({ error: m }, s);
@@ -41,6 +41,19 @@ async function handle(req: NextRequest, path: string[]) {
       if (b === "indexes") return J(await rows("SELECT s.relname tbl, s.indexrelname name, pg_size_pretty(pg_relation_size(s.indexrelid)) size, s.idx_scan::int scans, i.indexdef FROM pg_stat_user_indexes s JOIN pg_indexes i ON i.indexname=s.indexrelname AND i.schemaname=s.schemaname ORDER BY s.idx_scan, pg_relation_size(s.indexrelid) DESC LIMIT 200"));
       if (b === "maintenance" && method === "POST") { const known = (await rows("SELECT relname FROM pg_stat_user_tables")).map((r) => r.relname); const t = body.table; if (t && !known.includes(t)) return fail("Unknown table"); const op = body.op; if (!["vacuum", "analyze", "reindex"].includes(op)) return fail("Unknown operation"); const ident = t ? `"${t}"` : ""; await q(op === "reindex" ? `REINDEX TABLE ${ident || "leads"}` : `${op === "vacuum" ? "VACUUM (ANALYZE)" : "ANALYZE"} ${ident}`); await log(admin, "DB Maintenance", "database", t || "all", { op }); return J({ ok: true }); } break; }
     case "settings": { const key = b; if (!["integrations", "ai", "smtp", "razorpay", "meta", "cloudflare", "google"].includes(key)) return fail("Unknown settings group", 404);
+      if (key === "smtp" && c2 === "test" && method === "POST") {
+        const s = await platformCfg("smtp");
+        if (!s.host || !s.username || !s.password) return fail("Save SMTP Host, Username, and Password first", 400);
+        const to = String(body.to || "").trim();
+        if (!to || !to.includes("@")) return fail("Enter a valid recipient email address", 400);
+        try {
+          await testSendMail(s, to, "Stibe CRM — Test Email", "SMTP settings are working cleanly.");
+          await log(admin, "SMTP Test Sent", "settings", "smtp", { to });
+          return J({ ok: true });
+        } catch (e: any) {
+          return fail(e?.message || "SMTP delivery failed", 502);
+        }
+      }
       if (method === "GET") { const cfg = await platformCfg(key); return J(Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, /key|secret|token|password/i.test(k) && v ? "••••••" : v]))); }
       if (method === "PUT") { const cur = await platformCfg(key); const next: any = { ...cur }; for (const [k, v] of Object.entries(body)) if (v !== "••••••") next[k] = v; await q("INSERT INTO platform_settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()", [key, JSON.stringify({ enc: encrypt(next) })]); await log(admin, "Settings Updated", "settings", key); return J({ ok: true }); } break; }
     case "system": { const t0 = Date.now(); await q("SELECT 1"); const m = process.memoryUsage(); return J({ node: process.version, platform: `${os.platform()} ${os.arch()}`, uptime_sec: Math.round(process.uptime()), host_uptime_sec: Math.round(os.uptime()), memory_mb: { rss: Math.round(m.rss / 1048576), heap: Math.round(m.heapUsed / 1048576) }, load: os.loadavg(), cpus: os.cpus().length, db: { latency_ms: Date.now() - t0, pool_total: pool.totalCount, pool_idle: pool.idleCount, pool_waiting: pool.waitingCount }, redis: process.env.REDIS_URL ? "configured" : "not configured" }); }
@@ -48,5 +61,31 @@ async function handle(req: NextRequest, path: string[]) {
   return fail("Not found", 404);
 }
 async function platformCfg(key: string) { const r = await one("SELECT value FROM platform_settings WHERE key=$1", [key]); return r ? (r.value.enc ? decrypt(r.value.enc) : r.value) : {}; }
+function testSendMail(s: any, to: string, subject: string, text: string) {
+  const port = Number(s.port || 465), implicitTls = s.secure === true || port === 465;
+  return new Promise((resolve, reject) => {
+    let sock: any = implicitTls ? tls.connect(port, s.host, { servername: s.host }) : net.connect(port, s.host);
+    let buf = "", stage = "greeting", step = 0;
+    const send = (l: string) => sock.write(l + "\r\n");
+    const body = [`From: ${s.from_name || "Stibe"} <${s.from_address || s.username}>`, `To: ${to}`, `Subject: ${subject}`, `Content-Type: text/plain; charset=utf-8`, ``, `${text}`, `.`].join("\r\n");
+    const cmds = [`EHLO stibe.local`, `AUTH LOGIN`, Buffer.from(s.username || "").toString("base64"), Buffer.from(s.password || "").toString("base64"), `MAIL FROM:<${s.from_address || s.username}>`, `RCPT TO:<${to}>`, `DATA`, body, `QUIT`];
+    const attach = (socket: any) => {
+      socket.on("data", (d: Buffer) => {
+        buf += d.toString();
+        const lines = buf.split("\r\n"); if (lines[lines.length - 1] !== "") return;
+        const last = lines.filter(Boolean).pop() || ""; if (/^\d{3}-/.test(last)) return;
+        const code = Number(last.slice(0, 3)); const full = buf; buf = "";
+        if (code >= 400) { socket.destroy(); return reject(new Error(`SMTP ${code}: ${full.trim()}`)); }
+        if (!implicitTls && stage === "greeting") { stage = "ehlo_plain"; return send("EHLO stibe.local"); }
+        if (!implicitTls && stage === "ehlo_plain") { stage = "starttls"; return send("STARTTLS"); }
+        if (!implicitTls && stage === "starttls") { stage = "upgraded"; const up = tls.connect({ socket, servername: s.host }, () => { sock = up; step = 0; send(cmds[step++]); }); up.on("error", reject); attach(up); return; }
+        if (step < cmds.length) send(cmds[step++]); else { socket.end(); resolve(true); }
+      });
+      socket.on("error", reject);
+      socket.setTimeout(15000, () => { socket.destroy(); reject(new Error("SMTP timeout")); });
+    };
+    attach(sock);
+  });
+}
 const run = async (req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) => { try { return await handle(req, (await ctx.params).path); } catch (e: any) { console.error(e); return NextResponse.json({ error: e.message || "Server error" }, { status: 500 }); } };
 export { run as GET, run as POST, run as PUT, run as PATCH, run as DELETE };

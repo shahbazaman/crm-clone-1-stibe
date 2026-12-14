@@ -3,11 +3,14 @@ import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const cfg = () => ({
-  endpoint: process.env.R2_ENDPOINT || "",
-  accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
-  secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
-  bucket: process.env.R2_BUCKET || "stibe-recordings",
-  region: process.env.R2_REGION || "auto",
+  endpoint: process.env.R2_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3 || "",
+  accessKeyId: process.env.R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || "",
+  secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY || "",
+  bucket:
+    process.env.R2_BUCKET ||
+    process.env.NEON_STORAGE_BUCKET ||
+    (process.env.AWS_ENDPOINT_URL_S3 && !process.env.R2_ENDPOINT ? "uploads" : "stibe-recordings"),
+  region: process.env.R2_REGION || process.env.AWS_REGION || "auto",
   publicUrl: (process.env.R2_PUBLIC_URL || "").replace(/\/$/, ""),
 });
 
@@ -25,6 +28,7 @@ export function getS3Client() {
     s3 = new S3Client({
       region: c.region,
       endpoint: c.endpoint,
+      forcePathStyle: true, // required by Neon Object Storage; also works with Cloudflare R2
       credentials: {
         accessKeyId: c.accessKeyId,
         secretAccessKey: c.secretAccessKey,

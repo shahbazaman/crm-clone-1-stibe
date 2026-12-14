@@ -13,6 +13,7 @@ import {
   maskPhone,
 } from "../dialPolicy.js";
 import { countryGroup } from "../integrations/exotel.js";
+import { isR2Configured, createUploadPresignedUrl } from "../storage.js";
 
 const r = Router();
 
@@ -417,7 +418,24 @@ r.post(
   })
 );
 
-// 6. Recording sync init from Android app with optional callRequestId linking
+// 6. Presigned S3/R2 upload URL for Android device recording audio
+r.post(
+  "/upload-url",
+  wrap(async (req, res) => {
+    if (!isR2Configured()) {
+      throw bad("Object storage is not configured on the server (set AWS_ENDPOINT_URL_S3/AWS_* or R2_* env vars)", 412);
+    }
+    const { filename = "call.m4a", content_type = "audio/mp4" } = req.body || {};
+    const signed = await createUploadPresignedUrl({
+      tenantId: req.device.tenant_id,
+      filename,
+      contentType: content_type,
+    });
+    res.status(201).json(signed);
+  })
+);
+
+// 7. Recording sync init from Android app with optional callRequestId linking
 r.post(
   "/sync/init",
   wrap(async (req, res) => {

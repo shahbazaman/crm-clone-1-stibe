@@ -78,6 +78,7 @@ r = await callAs("Device " + devTok, "POST", `/api/mobile/commands/${cmdId}/ack`
 r = await callAs("Device " + devTok, "POST", `/api/mobile/commands/${cmdId}/ack`, { state: "dialing" }); ok("ack dialing", r.s === 200 && r.j.status === "dialing", r.j);
 r = await callAs("Device " + devTok, "POST", `/api/mobile/commands/${cmdId}/ack`, { state: "dialing" }); ok("ack dialing idempotent", r.s === 200 && r.j.status === "dialing", r.j);
 r = await callAs("Device " + devTok, "POST", `/api/mobile/commands/${cmdId}/ack`, { state: "delivered" }); ok("invalid transition after final → 409", r.s === 409, r.j);
+r = await callAs("Device " + devTok, "POST", "/api/mobile/upload-url", { filename: "test.m4a", content_type: "audio/mp4" }); ok("mobile upload-url enforces storage config or signs", r.s === 201 ? Boolean(r.j.upload_url && r.j.recording_key) : r.s === 412, r.j);
 r = await callAs("Device " + devTok, "POST", "/api/mobile/sync/init", { phone: "+919876500001", duration_sec: 45, callRequestId: "req-smoke-1" }); ok("sync/init links callCommandId", r.s === 201 && r.j.callCommandId === cmdId, r.j);
 r = await call("POST", A + "/calls/dial", { deviceId: devId, number: "+919876599999", contactName: "Test Lead", requestId: "req-unknown-1" }); const cmdUnk = r.j.id;
 r = await callAs("Device " + devTok, "GET", "/api/mobile/commands/pending"); ok("pending ignores contactName -> isKnownNumber=false", r.s === 200 && r.j.some((x) => x.id === cmdUnk && x.isKnownNumber === false), r.j);

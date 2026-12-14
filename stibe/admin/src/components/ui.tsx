@@ -1,6 +1,6 @@
 "use client";
-import { CSSProperties, ReactNode, useEffect, useState } from "react";
-import { ArrowUpRight, X } from "lucide-react";
+import { CSSProperties, InputHTMLAttributes, ReactNode, useEffect, useState } from "react";
+import { ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { playSound } from "@/lib/sound";
 
 export const PageHeader = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => (
@@ -128,6 +128,28 @@ export const Field = ({ label, children }: { label: string; children: ReactNode 
     <div className="mt-1 font-normal text-foreground">{children}</div>
   </label>
 );
+
+export function PasswordInput({
+  className = "",
+  wrapperClassName = "",
+  ...props
+}: InputHTMLAttributes<HTMLInputElement> & { wrapperClassName?: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className={`relative ${wrapperClassName}`}>
+      <input {...props} type={show ? "text" : "password"} className={`input pr-10 ${className}`} />
+      <button
+        type="button"
+        onClick={() => setShow((v) => !v)}
+        aria-label={show ? "Hide password" : "Show password"}
+        title={show ? "Hide" : "Show"}
+        className="absolute inset-y-0 right-1.5 my-auto grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-muted transition-colors hover:bg-subtle hover:text-foreground"
+      >
+        {show ? <EyeOff size={15} /> : <Eye size={15} />}
+      </button>
+    </div>
+  );
+}
 
 export const Tabs = ({ tabs, value, onChange }: { tabs: { id: string; label: string }[]; value: string; onChange: (v: string) => void }) => (
   <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">

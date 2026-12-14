@@ -3,7 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, GripVertical, Plus, Search, Trash2, CheckCircle2, RefreshCw } from "lucide-react";
-import { PageHeader, Card, Field, ErrorBox, Table, Loading, Kpi } from "@/components/ui";
+import { PageHeader, Card, Field, ErrorBox, Table, Loading, Kpi, PasswordInput } from "@/components/ui";
 import { useApi, api, fdate } from "@/lib/api";
 import { playSound } from "@/lib/sound";
 
@@ -356,9 +356,8 @@ function Meta() {
           Paste a Meta access token with <code>leads_retrieval, pages_show_list, pages_manage_metadata, ads_read, ads_management</code>. Leads arrive via <code>/api/webhooks/meta</code>.
         </p>
         <div className="flex flex-wrap gap-2">
-          <input
-            className="input flex-1 min-w-56"
-            type="password"
+          <PasswordInput
+            wrapperClassName="flex-1 min-w-56"
             placeholder="Meta Access Token"
             value={tok}
             onChange={(e) => setTok(e.target.value)}
@@ -466,15 +465,19 @@ function WA() {
           ["waba_id", "WABA ID"],
           ["display_number", "Display number"],
           ["token", "Permanent access token"],
-        ].map(([k, l]) => (
-          <input
-            key={k}
-            className="input"
-            type={k === "token" ? "password" : "text"}
-            placeholder={l}
-            onChange={(e) => setF({ ...f, [k]: e.target.value })}
-          />
-        ))}
+        ].map(([k, l]) =>
+          k === "token" ? (
+            <PasswordInput key={k} placeholder={l} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+          ) : (
+            <input
+              key={k}
+              className="input"
+              type="text"
+              placeholder={l}
+              onChange={(e) => setF({ ...f, [k]: e.target.value })}
+            />
+          )
+        )}
       </div>
       <button
         className="btn btn-brand mt-2"
@@ -541,16 +544,14 @@ function General() {
       <Save onSave={() => api("/settings/general", { method: "PUT", body: f })} />
       <h4 className="mt-6 mb-2 text-sm font-semibold">Change my password</h4>
       <div className="flex flex-wrap gap-2">
-        <input
-          className="input w-full sm:max-w-48"
-          type="password"
+        <PasswordInput
+          wrapperClassName="w-full sm:max-w-48"
           placeholder="Current"
           value={pw.current}
           onChange={(e) => setPw({ ...pw, current: e.target.value })}
         />
-        <input
-          className="input w-full sm:max-w-48"
-          type="password"
+        <PasswordInput
+          wrapperClassName="w-full sm:max-w-48"
           placeholder="New (8+)"
           value={pw.next}
           onChange={(e) => setPw({ ...pw, next: e.target.value })}
@@ -679,12 +680,11 @@ function WebRtcSettings() {
         ["stun_url", "ICE STUN/TURN URL (default: stun:stun.l.google.com:19302)"],
       ].map(([k, l]) => (
         <Field key={k} label={l}>
-          <input
-            className="input"
-            type={/secret|token/i.test(k) ? "password" : "text"}
-            value={f[k] || ""}
-            onChange={(e) => setF({ ...f, [k]: e.target.value })}
-          />
+          {/secret|token/i.test(k) ? (
+            <PasswordInput value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+          ) : (
+            <input className="input" type="text" value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+          )}
         </Field>
       ))}
       <Save onSave={() => api("/settings/integrations/webrtc", { method: "PUT", body: f })} />

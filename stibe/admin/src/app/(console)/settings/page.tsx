@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { PageHeader, Card, Field, Tabs, Loading } from "@/components/ui";
+import { PageHeader, Card, Field, Tabs, Loading, PasswordInput } from "@/components/ui";
 import { useApi, api } from "@/lib/api";
 
 const G: Record<string, { title: string; note: string; fields: [string, string][] }> = {
@@ -80,12 +80,16 @@ export default function S() {
           <p className="mb-3 text-sm text-muted">{c.note}</p>
           {c.fields.map(([k, l]) => (
             <Field key={k} label={l}>
-              <input
-                className="input"
-                type={/password|secret|key|token/i.test(k) ? "password" : "text"}
-                value={f[k] ?? ""}
-                onChange={(e) => setF({ ...f, [k]: e.target.value })}
-              />
+              {/password|secret|key|token/i.test(k) ? (
+                <PasswordInput value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+              ) : (
+                <input
+                  className="input"
+                  type="text"
+                  value={f[k] ?? ""}
+                  onChange={(e) => setF({ ...f, [k]: e.target.value })}
+                />
+              )}
             </Field>
           ))}
           {g === "smtp" && (

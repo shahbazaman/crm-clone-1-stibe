@@ -5,7 +5,7 @@ import { useState } from "react";
 import Logo from "@/components/Logo";
 import InstallAppButton from "@/components/InstallAppButton";
 import { api } from "@/lib/api";
-import { ErrorBox } from "@/components/ui";
+import { ErrorBox, PasswordInput } from "@/components/ui";
 
 export default function Login() {
   const router = useRouter();
@@ -96,7 +96,7 @@ export default function Login() {
             </label>
             <label className="mb-2 block text-xs font-semibold text-muted">
               Password
-              <input className="input mt-1" type="password" required placeholder="••••••••" value={pw} onChange={(e) => setPw(e.target.value)} />
+              <PasswordInput wrapperClassName="mt-1" required placeholder="••••••••" value={pw} onChange={(e) => setPw(e.target.value)} />
             </label>
             <Link href="/forgot-password" className="mb-5 block text-right text-xs font-semibold text-brand hover:underline">
               Forgot password?

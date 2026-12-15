@@ -1,15 +1,15 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js"; import { syncGoogleSheet } from "../integrations/google.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, getStages, invalidateStages, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js"; import { syncGoogleSheet } from "../integrations/google.js";
 const r = Router(); const adm = need("admin", "sub_admin");
 r.get("/general", wrap(async (req, res) => { const t = await one("SELECT company_name,slug,plan,created_at FROM tenants WHERE id=$1", [req.user.tid]); res.json({ company_name: t.company_name, timezone: "Asia/Kolkata", currency: "INR", date_format: "DD/MM/YYYY", ...(await getSetting(req.user.tid, "general")), plan: t.plan, workspace: t.slug, created_at: t.created_at }); }));
 r.put("/general", adm, wrap(async (req, res) => { const { company_name, ...rest } = req.body; if (company_name) await q("UPDATE tenants SET company_name=$1 WHERE id=$2", [company_name, req.user.tid]); await setSetting(req.user.tid, "general", rest); res.json({ ok: true }); }));
 r.get("/work-activity", wrap(async (req, res) => res.json(await getSetting(req.user.tid, "work_activity", { idle_after_sec: 120, away_after_sec: 600 }))));
 r.put("/work-activity", adm, wrap(async (req, res) => { await setSetting(req.user.tid, "work_activity", req.body); res.json({ ok: true }); }));
-r.get("/stages", wrap(async (req, res) => res.json(await rows("SELECT * FROM pipeline_stages WHERE tenant_id=$1 ORDER BY position", [req.user.tid]))));
+r.get("/stages", wrap(async (req, res) => res.json(await getStages(req.user.tid))));
 r.put("/stages", adm, wrap(async (req, res) => { const st = req.body.stages; if (!Array.isArray(st) || !st.length) throw bad("stages required"); const slugs = st.map((s) => s.slug || s.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
   if (new Set(slugs).size !== slugs.length) throw bad("Duplicate stage names");
   const used = (await rows("SELECT DISTINCT stage FROM leads WHERE tenant_id=$1", [req.user.tid])).map((x) => x.stage); const gone = used.filter((u) => !slugs.includes(u)); if (gone.length) throw bad("Stages still used by leads: " + gone.join(", "));
   for (let i = 0; i < st.length; i++) await q(`INSERT INTO pipeline_stages(tenant_id,slug,label,color,position,is_default,is_won,is_lost) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (tenant_id,slug) DO UPDATE SET label=$3,color=$4,position=$5,is_default=$6,is_won=$7,is_lost=$8`, [req.user.tid, slugs[i], st[i].label, st[i].color || "#71717a", i, !!st[i].is_default, !!st[i].is_won, !!st[i].is_lost]);
-  await q("DELETE FROM pipeline_stages WHERE tenant_id=$1 AND slug<>ALL($2::text[])", [req.user.tid, slugs]); await audit(req, "settings.stages", "pipeline", null); res.json({ ok: true }); }));
+  await q("DELETE FROM pipeline_stages WHERE tenant_id=$1 AND slug<>ALL($2::text[])", [req.user.tid, slugs]); invalidateStages(req.user.tid); await audit(req, "settings.stages", "pipeline", null); res.json({ ok: true }); }));
 r.get("/lead-columns", wrap(async (req, res) => { const found = await rows("SELECT k key, count(*)::int leads FROM leads, jsonb_object_keys(custom_fields) k WHERE tenant_id=$1 AND deleted_at IS NULL GROUP BY k ORDER BY leads DESC", [req.user.tid]); const sel = await rows("SELECT key FROM custom_field_definitions WHERE tenant_id=$1 AND show_in_list", [req.user.tid]);
   res.json(found.map((f) => ({ ...f, shown: sel.some((s) => s.key === f.key) }))); }));
 r.put("/lead-columns", adm, wrap(async (req, res) => { await q("DELETE FROM custom_field_definitions WHERE tenant_id=$1", [req.user.tid]); for (const k of req.body.keys || []) await q("INSERT INTO custom_field_definitions(tenant_id,key,label,show_in_list) VALUES($1,$2,$2,true)", [req.user.tid, k]); res.json({ ok: true }); }));
@@ -92,5 +92,27 @@ r.get("/google-sheets/status", wrap(async (req, res) => {
 r.post("/google-sheets/sync", adm, wrap(async (req, res) => {
   const out = await syncGoogleSheet(req.user.tid, { direction: req.body?.direction || "both", tab: req.body?.tab || "Sheet1" });
   res.json(out);
+}));
+r.get("/usage", wrap(async (req, res) => {
+  const { getTenantAiLimits } = await import("../integrations/ai.js");
+  const limits = await getTenantAiLimits(req.user.tid);
+  const today = await one(
+    "SELECT COALESCE(ai_calls,0)::int ai_calls, COALESCE(ai_tokens,0)::int ai_tokens, COALESCE(stt_calls,0)::int stt_calls, COALESCE(stt_seconds,0)::int stt_seconds FROM tenant_usage_daily WHERE tenant_id=$1 AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date",
+    [req.user.tid]
+  ) || { ai_calls: 0, ai_tokens: 0, stt_calls: 0, stt_seconds: 0 };
+  const days = await rows("SELECT day, ai_calls, ai_tokens, stt_calls, stt_seconds FROM tenant_usage_daily WHERE tenant_id=$1 ORDER BY day DESC LIMIT 30", [req.user.tid]);
+  const retention = await getSetting(req.user.tid, "retention_policy", { recording_retention_days: 90, opt_in_purge: false, notify_days_before: 7 });
+  res.json({ today, limits, days, retention });
+}));
+r.put("/retention", adm, wrap(async (req, res) => {
+  const b = req.body || {};
+  const next = {
+    recording_retention_days: Math.max(7, Math.min(3650, Number(b.recording_retention_days) || 90)),
+    opt_in_purge: Boolean(b.opt_in_purge),
+    notify_days_before: Math.max(1, Math.min(30, Number(b.notify_days_before) || 7)),
+  };
+  await setSetting(req.user.tid, "retention_policy", next);
+  await audit(req, "settings.retention", "retention", req.user.tid);
+  res.json(next);
 }));
 export default r;

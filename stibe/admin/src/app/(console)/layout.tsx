@@ -62,7 +62,15 @@ export default function C({ children }: { children: React.ReactNode }) {
       if (el.closest(".btn, .bento-interactive")) return playSound("click");
     };
     document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
+    const onWheel = () => {
+      const a = document.activeElement as HTMLInputElement | null;
+      if (a && a.tagName === "INPUT" && a.type === "number") a.blur();
+    };
+    document.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("wheel", onWheel);
+    };
   }, []);
 
   if (!ok) return null;

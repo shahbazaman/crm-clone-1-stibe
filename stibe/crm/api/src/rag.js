@@ -35,11 +35,24 @@ function cosineSim(a, b) {
   return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
 }
 
+let vectorColPromise = null;
+async function hasVectorColumn() {
+  if (!vectorColPromise) {
+    vectorColPromise = one(
+      "SELECT 1 FROM information_schema.columns WHERE table_name='kb_chunks' AND column_name='embedding_vec'"
+    )
+      .then((r) => Boolean(r))
+      .catch(() => false);
+  }
+  return vectorColPromise;
+}
+
 /** Ingest a Knowledge Base document into tenant-scoped kb_documents + kb_chunks. */
 export async function ingestDocument(tid, userId, { title, category = "general", source_type = "text", content }) {
   const chunks = chunkText(content);
   const embeddings = chunks.length <= 40 ? await embedTexts(tid, chunks) : null;
   const embeddedCount = Array.isArray(embeddings) ? embeddings.length : 0;
+  const useVec = embeddedCount > 0 && (await hasVectorColumn());
 
   const doc = await one(
     `INSERT INTO kb_documents (tenant_id, title, category, source_type, content, chunk_count, embedded_chunks, created_by)
@@ -48,11 +61,20 @@ export async function ingestDocument(tid, userId, { title, category = "general",
   );
 
   for (let idx = 0; idx < chunks.length; idx++) {
-    const emb = embeddings?.[idx] ? JSON.stringify(embeddings[idx]) : null;
-    await q(
-      "INSERT INTO kb_chunks (tenant_id, document_id, chunk_index, content, embedding) VALUES ($1, $2, $3, $4, $5::jsonb)",
-      [tid, doc.id, idx, chunks[idx], emb]
-    );
+    const vecArr = embeddings?.[idx];
+    const emb = vecArr ? JSON.stringify(vecArr) : null;
+    if (useVec && Array.isArray(vecArr) && vecArr.length === 768) {
+      const vecLit = `[${vecArr.join(",")}]`;
+      await q(
+        "INSERT INTO kb_chunks (tenant_id, document_id, chunk_index, content, embedding, embedding_vec) VALUES ($1, $2, $3, $4, $5::jsonb, $6::vector)",
+        [tid, doc.id, idx, chunks[idx], emb, vecLit]
+      );
+    } else {
+      await q(
+        "INSERT INTO kb_chunks (tenant_id, document_id, chunk_index, content, embedding) VALUES ($1, $2, $3, $4, $5::jsonb)",
+        [tid, doc.id, idx, chunks[idx], emb]
+      );
+    }
   }
   return doc;
 }
@@ -81,6 +103,36 @@ export async function retrieveKnowledgeBase(tid, query, limit = 5) {
     .filter(Boolean)
     .join(" | ");
   const patterns = tokens.length ? tokens.map((t) => `%${t}%`) : [`%${qStr.slice(0, 32)}%`];
+
+  const usePgVec = await hasVectorColumn();
+  if (usePgVec) {
+    const qVec = (await embedTexts(tid, [qStr]).catch(() => null))?.[0];
+    if (Array.isArray(qVec) && qVec.length === 768) {
+      const vecLit = `[${qVec.join(",")}]`;
+      const vecRows = await rows(
+        `SELECT c.id, c.document_id, d.title, d.category, c.content,
+                COALESCE(1 - (c.embedding_vec <=> $2::vector), 0)::float AS vec_sim,
+                ${tsOrQuery ? `COALESCE(ts_rank_cd(c.tsv || to_tsvector('english', d.title), to_tsquery('english', $3)), 0)::float` : "0::float"} AS fts_rank
+         FROM kb_chunks c
+         JOIN kb_documents d ON d.id = c.document_id
+         WHERE c.tenant_id = $1 AND c.embedding_vec IS NOT NULL
+         ORDER BY c.embedding_vec <=> $2::vector ASC
+         LIMIT $4`,
+        [tid, vecLit, tsOrQuery || "a", Math.max(limit * 3, 12)]
+      ).catch(() => []);
+      if (vecRows.length) {
+        return vecRows
+          .map((c) => {
+            const lower = c.content.toLowerCase();
+            const kwBonus = tokens.reduce((s, t) => s + (lower.includes(t) ? 0.15 : 0), 0);
+            const score = Number((c.fts_rank * 1.4 + Math.max(0, c.vec_sim) * 2.0 + kwBonus).toFixed(4));
+            return { chunkId: c.id, documentId: c.document_id, title: c.title, category: c.category, snippet: c.content.slice(0, 650), score };
+          })
+          .sort((a, b) => b.score - a.score)
+          .slice(0, limit);
+      }
+    }
+  }
 
   const candidates = await rows(
     `SELECT c.id, c.document_id, d.title, d.category, c.chunk_index, c.content, c.embedding,

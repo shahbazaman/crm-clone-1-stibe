@@ -5,6 +5,9 @@ export const pool = new pg.Pool({
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
 });
+pool.on("error", (err) => {
+  console.error("[pg pool error]", err.message);
+});
 export const q = (text, params = []) => pool.query(text, params);
 export const one = async (text, params) => (await q(text, params)).rows[0] || null;
 export const rows = async (text, params) => (await q(text, params)).rows;

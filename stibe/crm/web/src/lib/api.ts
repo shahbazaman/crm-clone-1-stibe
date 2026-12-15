@@ -26,10 +26,10 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   if (!r.ok) throw Object.assign(new Error(j.error || "Request failed"), { status: r.status });
   if (m === "GET") {
     CACHE.set(path, j);
-  } else {
+  } else if (!path.includes("heartbeat")) {
     CACHE.clear();
     if (m === "DELETE" || path.includes("purge") || path.includes("cancel")) playSound("delete");
-    else if (!path.includes("heartbeat") && !path.startsWith("/auth")) playSound("save");
+    else if (!path.startsWith("/auth")) playSound("save");
   }
   return j;
 }

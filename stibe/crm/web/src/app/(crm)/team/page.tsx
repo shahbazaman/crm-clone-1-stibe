@@ -31,9 +31,14 @@ export default function Team() {
         title="Team"
         sub={`Manage your team members and seats · ${used} / ${data?.seats?.max ?? 0} seats used`}
         actions={
-          <button className="btn btn-brand" onClick={() => setM(true)}>
-            Add Member
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/reports?tab=work-activity" className="btn btn-ghost">
+              Employee Time &amp; Breaks →
+            </Link>
+            <button className="btn btn-brand" onClick={() => setM(true)}>
+              Add Member
+            </button>
+          </div>
         }
       />
 

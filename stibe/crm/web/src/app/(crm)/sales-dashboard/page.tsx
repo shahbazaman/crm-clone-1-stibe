@@ -5,9 +5,13 @@ import {
   Flame, Clock, AlertTriangle, MessageSquare, Users, Phone, CheckCircle2,
   IndianRupee, TrendingUp, Target, BarChart3
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { Kpi, Card, RangeBar, rq, Loading, ErrorBox } from "@/components/ui";
 import { useApi, inr, ago, SOURCE_LABEL } from "@/lib/api";
-import { LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
+
+const SalesVolumeTrendLine = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.SalesVolumeTrendLine), { ssr: false, loading: () => <div className="h-48 animate-pulse rounded-2xl bg-subtle/60" /> });
+const SalesOutcomeTrendBar = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.SalesOutcomeTrendBar), { ssr: false, loading: () => <div className="h-48 animate-pulse rounded-2xl bg-subtle/60" /> });
+const SalesCallOutcomesBar = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.SalesCallOutcomesBar), { ssr: false, loading: () => <div className="h-36 animate-pulse rounded-2xl bg-subtle/60" /> });
 
 const Delta = ({ a, b }: { a: number; b: number }) => {
   const pct = b ? Math.round(((a - b) / b) * 100) : a > 0 ? 100 : 0;
@@ -181,34 +185,11 @@ export default function Sales() {
       {/* Row 3: Volume Trend + Outcome Trend */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <Card idx={2} title="Volume Trend (Leads · Chats · Calls)">
-          <div className="h-48">
-            <ResponsiveContainer>
-              <LineChart data={(d.trend || []).map((t: any) => ({ ...t, day: String(t.day).slice(5, 10) }))}>
-                <XAxis dataKey="day" tick={{ fontSize: 10 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
-                <Tooltip />
-                <Legend />
-                <Line dataKey="leads" stroke="#0a0a0b" strokeWidth={2} dot={false} />
-                <Line dataKey="chats" stroke="#52525b" strokeWidth={2} dot={false} />
-                <Line dataKey="calls" stroke="#a1a1aa" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          <SalesVolumeTrendLine data={(d.trend || []).map((t: any) => ({ ...t, day: String(t.day).slice(5, 10) }))} />
         </Card>
 
         <Card idx={3} title="Outcome Trend (Conversions · Revenue)">
-          <div className="h-48">
-            <ResponsiveContainer>
-              <BarChart data={(d.trend || []).map((t: any) => ({ ...t, day: String(t.day).slice(5, 10) }))}>
-                <XAxis dataKey="day" tick={{ fontSize: 10 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey="conversions" name="Conversions" fill="#7B392D" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="revenue" name="Revenue" fill="#3f3f46" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <SalesOutcomeTrendBar data={(d.trend || []).map((t: any) => ({ ...t, day: String(t.day).slice(5, 10) }))} />
         </Card>
       </div>
 
@@ -355,16 +336,7 @@ export default function Sales() {
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Card idx={2} title="Call Outcomes">
           {(d.call_outcomes || []).length ? (
-            <div className="h-36">
-              <ResponsiveContainer>
-                <BarChart data={d.call_outcomes}>
-                  <XAxis dataKey="outcome" tick={{ fontSize: 10 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
-                  <Tooltip />
-                  <Bar dataKey="n" fill="#7B392D" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <SalesCallOutcomesBar data={d.call_outcomes} />
           ) : (
             <p className="py-10 text-center text-xs text-muted">No call logs in this period.</p>
           )}

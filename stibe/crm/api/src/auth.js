@@ -96,11 +96,23 @@ export const sign = (u) =>
     { expiresIn: "12h" }
   );
 
+const AUTH_CACHE_TTL_MS = 5_000;
+const AUTH_CACHE_MAX = 2000;
+const localAuthCache = new Map();
+
 export async function invalidateUserAuthCache(uid) {
   if (!uid) return;
+  localAuthCache.delete(uid);
   const r = getRedis();
   if (r && isRedisReady()) {
     await r.del(`auth:u:${uid}`).catch(() => {});
+  }
+}
+
+export function invalidateTenantAuthCache(tid) {
+  if (!tid) return;
+  for (const [uid, entry] of localAuthCache.entries()) {
+    if (entry.row?.tenant_id === tid) localAuthCache.delete(uid);
   }
 }
 
@@ -112,15 +124,29 @@ async function getLiveAuthState(uid) {
       const hit = await r.get(cacheKey);
       if (hit) return JSON.parse(hit);
     } catch {
-      // fall through to DB
+      // fall through
     }
+  } else {
+    const hit = localAuthCache.get(uid);
+    if (hit && Date.now() <= hit.exp) {
+      return hit.row;
+    }
+    if (hit) localAuthCache.delete(uid);
   }
   const row = await one(
-    "SELECT u.is_active, u.role, t.status AS tstatus FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1",
+    "SELECT u.tenant_id, u.is_active, u.role, t.status AS tstatus FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1",
     [uid]
   );
-  if (row && r && isRedisReady()) {
-    await r.set(cacheKey, JSON.stringify(row), "EX", 15).catch(() => {});
+  if (row) {
+    if (r && isRedisReady()) {
+      await r.set(cacheKey, JSON.stringify(row), "EX", 15).catch(() => {});
+    } else {
+      if (localAuthCache.size >= AUTH_CACHE_MAX) {
+        const oldest = localAuthCache.keys().next().value;
+        if (oldest !== undefined) localAuthCache.delete(oldest);
+      }
+      localAuthCache.set(uid, { row, exp: Date.now() + AUTH_CACHE_TTL_MS });
+    }
   }
   return row;
 }

@@ -81,11 +81,12 @@ export default function S() {
           {c.fields.map(([k, l]) => (
             <Field key={k} label={l}>
               {/password|secret|key|token/i.test(k) ? (
-                <PasswordInput value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+                <PasswordInput placeholder={`Enter ${l}`} value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
               ) : (
                 <input
                   className="input"
                   type="text"
+                  placeholder={`Enter ${l}`}
                   value={f[k] ?? ""}
                   onChange={(e) => setF({ ...f, [k]: e.target.value })}
                 />

@@ -34,11 +34,12 @@ export default function Messages() {
   }, [thread.data]);
   useEffect(() => {
     const t = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       convs.reload();
       if (sel) thread.reload();
     }, 15000);
     return () => clearInterval(t);
-  });
+  }, [convs.reload, thread.reload, sel]);
 
   const send = async () => {
     if (!text.trim() || !sel) return;

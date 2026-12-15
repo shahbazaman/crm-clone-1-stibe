@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { playSound } from "./sound";
 
-export const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000") + "/api/v1/crm";
-export const token = () => (typeof window === "undefined" ? "" : localStorage.getItem("stibe_token") || "");
+export const API = "/api/v1/crm";
+export const token = () => "";
 
 const CACHE = new Map<string, any>();
 
@@ -11,11 +11,13 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const m = (opts.method || "GET").toUpperCase();
   const r = await fetch(API + path, {
     method: m,
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token() },
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   if (r.status === 401 && !path.startsWith("/auth")) {
-    localStorage.removeItem("stibe_token");
+    CACHE.clear();
+    if (typeof localStorage !== "undefined") localStorage.removeItem("stibe_token");
     location.href = "/login";
     throw new Error("Session expired");
   }

@@ -11,7 +11,7 @@ import {
 import Logo from "./Logo";
 import Enceladus from "./Enceladus";
 import InstallAppButton from "./InstallAppButton";
-import { api, useApi, token } from "@/lib/api";
+import { api, useApi } from "@/lib/api";
 import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
 
 const NAV = [
@@ -60,12 +60,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const notifs = useApi<any[]>(ready && menu === "notif" ? "/notifications" : null);
 
   useEffect(() => {
-    if (!token()) router.replace("/login");
-    else setReady(true);
+    setReady(true);
     setDark(localStorage.getItem("theme") === "dark");
     setCollapsed(localStorage.getItem("stibe_sidebar_collapsed") === "1");
     setSound(isSoundOn());
-  }, [router]);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -192,7 +191,19 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     if (next) playSound("toggle");
   };
 
-  if (!ready) return null;
+  if (!ready || (!me.data && !me.error)) {
+    return <div className="p-8 text-sm text-muted">Loading workspace…</div>;
+  }
+  if (me.error && !me.data) {
+    return (
+      <div className="p-8 text-sm">
+        <p className="font-semibold text-red-600">{me.error}</p>
+        <button className="btn btn-ghost mt-3" onClick={() => router.replace("/login")}>
+          Go to login
+        </button>
+      </div>
+    );
+  }
   const u = me.data;
   const iconBtn =
     "relative grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted transition-all duration-150 hover:bg-subtle hover:text-foreground active:scale-95";
@@ -202,8 +213,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     .slice(0, 2)
     .join("")
     .toUpperCase();
-  const logout = () => {
+  const logout = async () => {
     playSound("toggle");
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
     localStorage.removeItem("stibe_token");
     router.push("/login");
   };

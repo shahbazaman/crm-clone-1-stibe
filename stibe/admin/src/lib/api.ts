@@ -8,11 +8,13 @@ export async function api<T = any>(path: string, o: { method?: string; body?: an
   const m = (o.method || "GET").toUpperCase();
   const r = await fetch("/api/admin" + path, {
     method: m,
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + (localStorage.getItem("stibe_admin") || "") },
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
     body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
   });
   if (r.status === 401 && !path.startsWith("/auth")) {
-    localStorage.removeItem("stibe_admin");
+    CACHE.clear();
+    if (typeof localStorage !== "undefined") localStorage.removeItem("stibe_admin");
     location.href = "/login";
   }
   const j = await r.json().catch(() => ({}));

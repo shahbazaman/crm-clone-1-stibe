@@ -1,13 +1,14 @@
 import express from "express"; import cors from "cors"; import { rateLimit } from "express-rate-limit";
-import { auth, login, forgot, reset } from "./auth.js"; import { pool } from "./db.js"; import { getRedis, isRedisReady } from "./redis.js";
+import { auth, login, logout, forgot, reset, exchangeImpersonation, assertProdSecrets } from "./auth.js"; import { pool } from "./db.js"; import { getRedis, isRedisReady } from "./redis.js";
 import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.js"; import reminders from "./routes/reminders.js"; import calls from "./routes/calls.js"; import whatsapp from "./routes/whatsapp.js";
 import promotions from "./routes/promotions.js"; import payments from "./routes/payments.js"; import trash from "./routes/trash.js"; import team from "./routes/team.js"; import settings from "./routes/settings.js";
 import reports from "./routes/reports.js"; import dashboards from "./routes/dashboards.js"; import ads from "./routes/ads.js"; import webhooks, { publicForms } from "./routes/webhooks.js"; import { search, notif, work, enc, profile } from "./routes/misc.js";
 import mobile from "./routes/mobile.js"; import devices from "./routes/devices.js"; import knowledge from "./routes/knowledge.js"; import { validatePushEnv } from "./integrations/pushService.js"; import { startInProcessScheduler } from "./scheduler.js";
 export const app = express(); app.set("trust proxy", 1);
+assertProdSecrets();
 validatePushEnv();
 getRedis();
-app.use(cors({ origin: (process.env.WEB_ORIGIN || "http://localhost:3000").split(","), credentials: true }));
+app.use(cors({ origin: (process.env.WEB_ORIGIN || "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean), credentials: true }));
 app.use(express.json({ limit: "15mb", verify: (req, _res, buf) => { req.rawBody = buf; } })); app.use(express.urlencoded({ extended: true }));
 app.get("/health", async (_q, res) => { try { await pool.query("select 1"); res.json({ ok: true, redis: isRedisReady() }); } catch { res.status(500).json({ ok: false }); } });
 const mkLimiter = (windowMs, max, msg) => rateLimit({ windowMs, max, standardHeaders: true, legacyHeaders: false, message: { error: msg } });
@@ -15,7 +16,7 @@ const authLimiter = mkLimiter(15 * 60_000, Number(process.env.AUTH_RATE_LIMIT ||
 const publicLimiter = mkLimiter(60_000, Number(process.env.PUBLIC_RATE_LIMIT || 60), "Rate limit exceeded on public endpoint.");
 const webhookLimiter = mkLimiter(60_000, Number(process.env.WEBHOOK_RATE_LIMIT || 300), "Webhook rate limit exceeded.");
 app.use("/api/webhooks", webhookLimiter, webhooks); app.use("/api/public", publicLimiter, publicForms); app.use("/api/mobile", webhookLimiter, mobile);
-const v = express.Router(); v.use("/auth", authLimiter); v.post("/auth/login", login); v.post("/auth/forgot", forgot); v.post("/auth/reset", reset);
+const v = express.Router(); v.use("/auth", authLimiter); v.post("/auth/login", login); v.post("/auth/logout", logout); v.post("/auth/forgot", forgot); v.post("/auth/reset", reset); v.post("/auth/impersonate", exchangeImpersonation);
 v.use(auth);
 v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/devices", devices); v.use("/whatsapp", whatsapp); v.use("/promotions", promotions); v.use("/payments", payments);
 v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.use("/reports", reports); v.use("/dashboards", dashboards); v.use("/ads", ads);

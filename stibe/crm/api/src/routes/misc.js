@@ -1,12 +1,37 @@
 import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js";
 export const search = Router(); export const notif = Router(); export const work = Router(); export const enc = Router(); export const profile = Router();
-search.get("/", wrap(async (req, res) => { const s = (req.query.q || "").trim(); if (!s) return res.json([]); const own = isManager(req.user) ? "" : ` AND assigned_to='${req.user.uid}'`; const digits = s.replace(/\D/g, "");
-  res.json(await rows(`SELECT id,name,phone,email,stage FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL${own} AND (name ILIKE $2 OR phone ILIKE $2 OR email ILIKE $2 OR company ILIKE $2 OR ($3<>'' AND regexp_replace(COALESCE(phone,''),'\\D','','g') LIKE $3)) ORDER BY created_at DESC LIMIT 8`, [req.user.tid, `%${s}%`, digits.length >= 2 ? `%${digits}%` : ""])); }));
+search.get("/", wrap(async (req, res) => {
+  const s = (req.query.q || "").trim();
+  if (!s) return res.json([]);
+  const digits = s.replace(/\D/g, "");
+  const params = [req.user.tid, `%${s}%`, digits.length >= 2 ? `%${digits}%` : ""];
+  let own = "";
+  if (!isManager(req.user)) {
+    params.push(req.user.uid);
+    own = ` AND assigned_to=$${params.length}`;
+  }
+  res.json(
+    await rows(
+      `SELECT id,name,phone,email,stage FROM leads
+       WHERE tenant_id=$1 AND deleted_at IS NULL${own}
+         AND (name ILIKE $2 OR phone ILIKE $2 OR email ILIKE $2 OR company ILIKE $2 OR ($3<>'' AND regexp_replace(COALESCE(phone,''),'\\D','','g') LIKE $3))
+       ORDER BY created_at DESC LIMIT 8`,
+      params
+    )
+  );
+}));
 notif.get("/", wrap(async (req, res) => res.json(await rows("SELECT * FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY created_at DESC LIMIT 30", [req.user.tid, req.user.uid]))));
 notif.post("/read", wrap(async (req, res) => { await q("UPDATE notifications SET read_at=now() WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) AND read_at IS NULL", [req.user.tid, req.user.uid]); res.json({ ok: true }); }));
 profile.get("/", wrap(async (req, res) => { const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]); res.json(u); }));
 profile.patch("/", wrap(async (req, res) => { await q("UPDATE users SET phone=COALESCE($1,phone), full_name=COALESCE($2,full_name) WHERE id=$3", [req.body.phone, req.body.name, req.user.uid]); res.json({ ok: true }); }));
-profile.post("/password", wrap(async (req, res) => { const bcrypt = (await import("bcryptjs")).default; const u = await one("SELECT password_hash FROM users WHERE id=$1", [req.user.uid]); if (!(await bcrypt.compare(req.body.current || "", u.password_hash))) throw bad("Current password is wrong", 401); if ((req.body.next || "").length < 8) throw bad("New password must be 8+ characters"); await q("UPDATE users SET password_hash=$1 WHERE id=$2", [await bcrypt.hash(req.body.next, 10), req.user.uid]); res.json({ ok: true }); }));
+profile.post("/password", wrap(async (req, res) => {
+  const bcrypt = (await import("bcryptjs")).default;
+  const u = await one("SELECT password_hash FROM users WHERE id=$1", [req.user.uid]);
+  if (!(await bcrypt.compare(req.body.current || "", u.password_hash))) throw bad("Current password is wrong", 401);
+  if ((req.body.next || "").length < 10) throw bad("New password must be 10+ characters");
+  await q("UPDATE users SET password_hash=$1 WHERE id=$2", [await bcrypt.hash(req.body.next, 12), req.user.uid]);
+  res.json({ ok: true });
+}));
 // Work activity: client sends a heartbeat every ~90s with its visible state; breaks via /break
 work.post("/heartbeat", wrap(async (req, res) => { const st = ["active", "idle", "away", "on_break", "on_call"].includes(req.body.state) ? req.body.state : "active"; const { uid, tid } = req.user;
   let s = await one("SELECT * FROM work_activity_sessions WHERE user_id=$1 AND ended_at IS NULL AND last_heartbeat_at>now()-interval '5 minutes' ORDER BY started_at DESC LIMIT 1", [uid]);

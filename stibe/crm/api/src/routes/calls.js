@@ -1,7 +1,7 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { rateLimit } from "express-rate-limit";
-import { q, one, rows, wrap, bad, audit, range, logActivity, toCsv, normPhone, getIntegration, getSetting } from "../util.js";
+import { q, one, rows, wrap, bad, audit, range, logActivity, toCsv, normPhone, getIntegration, getSetting, paginate } from "../util.js";
 import { isManager } from "../auth.js";
 import { clickToCall, countryGroup } from "../integrations/exotel.js";
 import { ai, transcribeAudio } from "../integrations/ai.js";
@@ -251,8 +251,7 @@ r.get(
   wrap(async (req, res) => {
     await lazyExpireCommands({ tenantId: req.user.tid });
     const isAdmin = ["admin", "sub_admin"].includes(req.user.role);
-    const lim = Math.min(Number(req.query.limit) || 25, 100);
-    const off = (Number(req.query.page) || 0) * lim;
+    const { limit: lim, offset: off } = paginate(req, 25, 100);
     const data = await rows(
       `SELECT c.id, c.device_id AS "deviceId", d.name AS "deviceName", c.lead_id AS "leadId",
        c.requested_by AS "requestedBy", u.full_name AS "requesterName",
@@ -325,8 +324,9 @@ r.get(
   "/",
   wrap(async (req, res) => {
     const [w, p] = f(req);
-    const lim = Math.min(Number(req.query.limit) || 50, 200);
-    const off = (Number(req.query.page) || 0) * lim;
+    const { limit: lim, offset: off } = paginate(req, 50, 200);
+    const limIdx = p.length + 1;
+    const offIdx = p.length + 2;
     const data = await rows(
       `SELECT c.id,c.direction,COALESCE(c.call_method,'exotel') call_method,c.from_number,c.to_number,c.outcome,c.duration_sec,c.started_at,
        (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
@@ -339,8 +339,8 @@ r.get(
        LEFT JOIN users u ON u.id=c.agent_id
        LEFT JOIN call_commands cc ON cc.id=c.call_command_id
        LEFT JOIN users req_u ON req_u.id=cc.requested_by
-       WHERE ${w} ORDER BY c.started_at DESC LIMIT ${lim} OFFSET ${off}`,
-      p
+       WHERE ${w} ORDER BY c.started_at DESC LIMIT $${limIdx} OFFSET $${offIdx}`,
+      [...p, lim, off]
     );
     res.json({
       data,

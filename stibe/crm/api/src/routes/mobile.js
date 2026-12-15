@@ -111,8 +111,17 @@ const MobileLoginSchema = z.strictObject({
   simNumber: z.string().trim().max(32).optional().nullable(),
 });
 
+const mobileLoginLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  max: Number(process.env.AUTH_RATE_LIMIT || 40),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many login attempts, try again later." },
+});
+
 r.post(
   "/auth/login",
+  mobileLoginLimiter,
   wrap(async (req, res) => {
     const parsed = MobileLoginSchema.safeParse(req.body || {});
     if (!parsed.success) throw bad("Invalid login payload");

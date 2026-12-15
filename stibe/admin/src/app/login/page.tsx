@@ -21,8 +21,8 @@ export default function L() {
           setBusy(true);
           setErr("");
           try {
-            const j = await api("/auth/login", { method: "POST", body: { email: e, password: p } });
-            localStorage.setItem("stibe_admin", j.token);
+            await api("/auth/login", { method: "POST", body: { email: e, password: p } });
+            localStorage.removeItem("stibe_admin");
             r.push("/dashboard");
           } catch (z: any) {
             setErr(z.message);

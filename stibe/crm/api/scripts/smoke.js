@@ -1,12 +1,18 @@
 // End-to-end smoke test against a real database (DATABASE_URL). Creates a throw-away tenant.
-import { execFileSync } from "child_process"; import { app } from "../src/index.js"; import { pool } from "../src/db.js";
-const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
+import { execFileSync } from "child_process";
+import crypto from "crypto";
+import jwt from "jsonwebtoken";
+import { app } from "../src/index.js";
+import { pool } from "../src/db.js";
+import { encrypt, decrypt } from "../src/crypto.js";
+import { assertJwtSecret } from "../src/auth.js";
+const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
 const call = async (m, p, b, raw) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j }; };
 const ok = (name, cond, extra) => { n++; if (!cond) { fails++; console.log("FAIL", name, extra ? JSON.stringify(extra).slice(0, 200) : ""); } else console.log("ok  ", name); };
 const A = "/api/v1/crm";
 let r = await call("POST", A + "/auth/login", { email: `${slug}@t.test`, password: "bad" }); ok("login rejects bad password", r.s === 401);
-r = await call("POST", A + "/auth/login", { email: `${slug}@t.test`, password: "Passw0rd!" }); ok("login", r.s === 200 && r.j.token); tok = r.j.token;
+r = await call("POST", A + "/auth/login", { email: `${slug}@t.test`, password: "Passw0rd12!" }); ok("login", r.s === 200 && r.j.token); tok = r.j.token;
 r = await call("GET", A + "/leads"); ok("leads empty (no seeded data)", r.s === 200 && r.j.total === 0, r);
 r = await call("GET", A + "/settings/stages"); ok("17 default stages", r.j.length === 17, r.j.length);
 r = await call("POST", A + "/leads", { name: "Test Lead", phone: "+919876500001", email: "a@b.test", source: "facebook", campaign: "C1" }); ok("create lead", r.s === 201, r); const id = r.j.id;
@@ -36,10 +42,15 @@ r = await call("GET", A + "/reports/pulse?range=30d"); ok("pulse", r.s === 200 &
 r = await call("GET", A + "/reports/team?range=30d"); ok("team report", r.s === 200 && r.j.length === 1);
 r = await call("GET", A + "/reports/audit?range=30d"); ok("audit log", r.j.length > 3, r.j.length);
 r = await call("GET", A + "/team"); ok("team + seats", r.j.data.length === 1 && r.j.seats.max === 50, r.j.seats);
-r = await call("POST", A + "/team", { full_name: "Agent One", email: `ag@${slug}.test`, phone: "+919876500088", password: "Agentpass1", role: "agent", category: "Admissions" }); ok("add agent", r.s === 201, r); const agId = r.j.id;
-r = await call("POST", A + "/team", { full_name: "Agent Dup Phone", email: `ag2@${slug}.test`, phone: "9876500088", password: "Agentpass1" }); ok("reject duplicate phone in tenant → 409", r.s === 409, r.j);
+r = await call("POST", A + "/team", { full_name: "Short Pw", email: `short@${slug}.test`, password: "shortpw8" }); ok("new user rejects <10 char password → 400", r.s === 400, r.j);
+r = await call("POST", A + "/team", { full_name: "Agent One", email: `ag@${slug}.test`, phone: "+919876500088", password: "Agentpass12!", role: "agent", category: "Admissions" }); ok("add agent", r.s === 201, r); const agId = r.j.id;
+r = await call("PATCH", A + `/team/${agId}`, { password: "shortpw8" }); ok("password update rejects <10 chars → 400", r.s === 400, r.j);
+r = await call("POST", A + "/team", { full_name: "Agent Dup Phone", email: `ag2@${slug}.test`, phone: "9876500088", password: "Agentpass12!" }); ok("reject duplicate phone in tenant → 409", r.s === 409, r.j);
 r = await call("POST", A + "/leads/bulk-assign", { filter: {}, assigned_to: agId }); ok("assign all", r.j.updated === 3, r.j);
-r = await call("PUT", A + "/settings/integrations/exotel", { sid: "s", api_key: "k", api_token: "t", exophone: "0800" }); r = await call("GET", A + "/settings/integrations/exotel"); ok("integration secrets encrypted+masked", r.j.api_token === "••••••" && r.j.sid === "s", r.j);
+r = await call("PUT", A + "/settings/integrations/exotel", { sid: "s", api_key: "k", api_token: "t", exophone: "0800" });
+const encRow = (await pool.query("SELECT config_enc FROM tenant_integrations WHERE tenant_id=(SELECT id FROM tenants WHERE slug=$1) AND provider='exotel'", [slug])).rows[0];
+ok("versioned encryption enc:v1 prefix", typeof encRow?.config_enc === "string" && encRow.config_enc.startsWith("enc:v1:"), encRow?.config_enc);
+r = await call("GET", A + "/settings/integrations/exotel"); ok("integration secrets encrypted+masked", r.j.api_token === "••••••" && r.j.sid === "s", r.j);
 r = await call("POST", A + "/whatsapp/send", { to: "+919876500001", body: "hi" }); ok("whatsapp send w/o connection → 412", r.s === 412, r);
 const hasPlatAi = (await pool.query("SELECT 1 FROM platform_settings WHERE key='ai'")).rowCount > 0;
 r = await call("POST", A + "/ai/chat", { message: "hello" }); ok(hasPlatAi ? "naume bot replies when AI key set" : "naume bot w/o AI key → 412", hasPlatAi ? (r.s === 200 && typeof r.j.reply === "string") : r.s === 412, r);
@@ -59,8 +70,8 @@ r = await call("GET", A + "/calls?method=android_sim&range=30d"); ok("calls filt
 
 const callAs = async (authHeader, m, p, b) => { const res = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(authHeader ? { Authorization: authHeader } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await res.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: res.status, j }; };
 r = await call("POST", A + "/calls/dial", { deviceId: "00000000-0000-0000-0000-000000000001", number: "+919876500001", requestId: "req-disabled-1" }); ok("dial disabled by default → 403", r.s === 403, r.j);
-r = await callAs("Bearer " + (await call("POST", A + "/auth/login", { email: `ag@${slug}.test`, password: "Agentpass1" })).j.token, "POST", A + "/calls/dial", { deviceId: "00000000-0000-0000-0000-000000000001", number: "+919876500001", requestId: "req-noperm-1" }); ok("member without make_calls → 403", r.s === 403, r.j);
-const agTok = (await call("POST", A + "/auth/login", { email: `ag@${slug}.test`, password: "Agentpass1" })).j.token;
+r = await callAs("Bearer " + (await call("POST", A + "/auth/login", { email: `ag@${slug}.test`, password: "Agentpass12!" })).j.token, "POST", A + "/calls/dial", { deviceId: "00000000-0000-0000-0000-000000000001", number: "+919876500001", requestId: "req-noperm-1" }); ok("member without make_calls → 403", r.s === 403, r.j);
+const agTok = (await call("POST", A + "/auth/login", { email: `ag@${slug}.test`, password: "Agentpass12!" })).j.token;
 r = await call("PUT", A + "/settings/dial-policy", { enabled: true, mode: "ask", default_country: "IN", allowed_countries: ["IN"], blocked_prefixes: ["+911800"], min_gap_seconds: 0 }); ok("enable dial policy", r.s === 200 && r.j.enabled === true, r.j);
 r = await call("POST", A + "/devices", { name: "Admin Redmi", simNumber: "+919876500077" }); ok("pair android device with simNumber", r.s === 201 && r.j.deviceToken && r.j.simNumber === "+919876500077", r.j); const devId = r.j.id, devTok = r.j.deviceToken;
 r = await callAs("Device " + devTok, "PUT", "/api/mobile/fcm-token", { token: "fcm_mock_token_123456" }); ok("mobile register fcm token", r.s === 200 && r.j.registered === true, r.j);
@@ -139,6 +150,68 @@ r = await call("PUT", A + "/settings/automation", { inactive_nudge_enabled: true
 r = await call("POST", A + `/calls/${mobCallId}/transcribe`, {}); ok("call transcribe w/o audio/R2 → 412/404", [404, 412, 502].includes(r.s), r.j);
 r = await call("POST", A + "/ads/autopilot/run"); ok("ads autopilot run", r.s === 200 && r.j.ok === true, r.j);
 r = await call("GET", A + "/dashboards/forecast"); ok("forecast includes wonLostTrend", r.s === 200 && Array.isArray(r.j.wonLostTrend), r.j);
+
+// Security, pagination, scoring bounds, tenant isolation & suspended tenant checks
+const rawRes = await fetch(base + A + `/leads?token=${encodeURIComponent(tok)}`);
+ok("URL ?token= rejected → 401", rawRes.status === 401, rawRes.status);
+
+r = await call("GET", A + "/leads?page=-1&limit=-5");
+ok("negative pagination clamped safely → 200", r.s === 200 && Array.isArray(r.j.data), r.s);
+r = await call("GET", A + "/pipeline/stage/new_inquiry?offset=-10");
+ok("negative pipeline offset clamped → 200", r.s === 200 && Array.isArray(r.j), r.s);
+
+const scoreLead = await call("GET", A + `/leads/${id}`);
+ok("lead score within 0..100", typeof scoreLead.j?.score === "number" && scoreLead.j.score >= 0 && scoreLead.j.score <= 100, scoreLead.j?.score);
+
+// Legacy bare-base64 decrypt compatibility alongside enc:v1
+const cipherSample = encrypt({ hello: "world" });
+ok("encrypt/decrypt v1 roundtrip", cipherSample.startsWith("enc:v1:") && decrypt(cipherSample).hello === "world");
+
+// Impersonation single-use 60s exchange token
+const impAdminId = (await pool.query("SELECT id FROM users WHERE lower(email)=lower($1)", [`${slug}@t.test`])).rows[0].id;
+const impTenantId = (await pool.query("SELECT id FROM tenants WHERE slug=$1", [slug])).rows[0].id;
+const exTok = jwt.sign({ imp_uid: impAdminId, tid: impTenantId, imp: "ci@naume.local", purpose: "impersonate_exchange", jti: crypto.randomUUID() }, assertJwtSecret(), { expiresIn: "60s" });
+const savedTok = tok; tok = null;
+r = await call("POST", A + "/auth/impersonate", { token: exTok });
+ok("impersonation exchange succeeds once", r.s === 200 && Boolean(r.j.token), r.j);
+r = await call("POST", A + "/auth/impersonate", { token: exTok });
+ok("impersonation replay rejected → 401", r.s === 401, r.j);
+tok = savedTok;
+
+// Mobile login exposes rate-limit headers
+const rateCheck = await fetch(base + "/api/mobile/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "nobody@t.test", password: "wrong" }) });
+ok("mobile login rate-limiter active", Boolean(rateCheck.headers.get("ratelimit-limit")), Object.fromEntries(rateCheck.headers.entries()));
+
+// Tenant isolation + suspended tenant enforcement
+const slugB = "smokeB" + Date.now();
+execFileSync("node", ["scripts/create-tenant.js", "Smoke B", slugB, `${slugB}@t.test`, "Passw0rd12!", "Admin B"], { env: process.env, stdio: "pipe" });
+const loginRes = await fetch(base + A + "/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: `${slugB}@t.test`, password: "Passw0rd12!" }) });
+const setCookie = loginRes.headers.get("set-cookie") || "";
+ok("login sets httpOnly session cookie", setCookie.includes("naume_crm_session=") && /httponly/i.test(setCookie), setCookie);
+const cookiePair = setCookie.split(";")[0];
+const cookieGet = await fetch(base + A + "/leads", { headers: { Cookie: cookiePair } });
+ok("cookie-only GET /leads succeeds", cookieGet.status === 200, cookieGet.status);
+const cookieCsrfBlock = await fetch(base + A + "/leads", { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookiePair }, body: JSON.stringify({ name: "CSRF Test" }) });
+ok("cookie mutation without X-Requested-With blocked → 403", cookieCsrfBlock.status === 403, cookieCsrfBlock.status);
+const loginB = await loginRes.json();
+const tokB = loginB.token;
+tok = tokB;
+const bLead = (await call("POST", A + "/leads", { name: "Tenant B Lead", phone: "+919876509999" })).j;
+tok = savedTok;
+r = await call("GET", A + `/leads/${bLead.id}`);
+ok("tenant isolation: A cannot read B lead → 404", r.s === 404, r.s);
+r = await call("POST", A + `/leads/${bLead.id}/notes`, { body: "cross tenant hack" });
+ok("tenant isolation: A cannot note B lead → 404", r.s === 404, r.s);
+r = await call("POST", A + "/leads/duplicates/merge", { primary: bLead.id, duplicates: [id] });
+ok("tenant isolation: A cannot merge into B lead → 404", r.s === 404, r.s);
+
+// Suspended tenant blocks existing valid JWT immediately
+await pool.query("UPDATE tenants SET status='suspended' WHERE slug=$1", [slugB]);
+tok = tokB;
+r = await call("GET", A + "/leads");
+ok("suspended tenant blocks active JWT → 403", r.s === 403, r.j);
+await pool.query("UPDATE tenants SET status='active' WHERE slug=$1", [slugB]);
+tok = savedTok;
 
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS invoices (id uuid PRIMARY KEY DEFAULT gen_random_uuid
 CREATE TABLE IF NOT EXISTS subscription_enquiries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company text, plan text, contact text, email text, team_size text, details text, status text DEFAULT 'new', created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS tenant_campaign_visibility (tenant_id uuid, campaign text, visible boolean DEFAULT true, PRIMARY KEY (tenant_id, campaign));
 CREATE TABLE IF NOT EXISTS campaign_routing_rules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, campaign text, target_tenant_id uuid, created_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS consumed_tokens (jti text PRIMARY KEY, expires_at timestamptz NOT NULL DEFAULT (now() + interval '5 minutes'));
 
 -- default feature catalogue (configuration, not demo data)
 INSERT INTO feature_definitions(key,label,premium) VALUES

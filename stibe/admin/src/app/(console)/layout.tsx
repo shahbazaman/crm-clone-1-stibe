@@ -10,6 +10,7 @@ import {
 import Logo from "@/components/Logo";
 import InstallAppButton from "@/components/InstallAppButton";
 import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
+import { api } from "@/lib/api";
 
 const N: [string, string, any][] = [
   ["dashboard", "Dashboard", LayoutDashboard],
@@ -35,8 +36,10 @@ export default function C({ children }: { children: React.ReactNode }) {
   const [mobileNav, setMobileNav] = useState(false);
 
   useEffect(() => {
-    if (!localStorage.getItem("stibe_admin")) r.replace("/login");
-    else setOk(true);
+    localStorage.removeItem("stibe_admin");
+    api("/auth/me")
+      .then(() => setOk(true))
+      .catch(() => r.replace("/login"));
     setDark(localStorage.getItem("theme") === "dark");
     setCollapsed(localStorage.getItem("stibe_admin_sidebar_collapsed") === "1");
     setSound(isSoundOn());
@@ -78,8 +81,9 @@ export default function C({ children }: { children: React.ReactNode }) {
     if (next) playSound("toggle");
   };
 
-  const logout = () => {
+  const logout = async () => {
     playSound("toggle");
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
     localStorage.removeItem("stibe_admin");
     r.push("/login");
   };

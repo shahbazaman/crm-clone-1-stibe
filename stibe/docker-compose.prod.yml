@@ -66,6 +66,8 @@ services:
       PUSH_MODE: ${PUSH_MODE:-mock}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+    ports:
+      - "127.0.0.1:4000:4000"
     volumes:
       - ./database:/database:ro
     command: ["sh", "-c", "npm run migrate && npm start"]
@@ -104,6 +106,7 @@ services:
       - api
     environment:
       PORT: 3000
+      API_INTERNAL_URL: http://api:4000
       NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
     expose:
       - "3000"

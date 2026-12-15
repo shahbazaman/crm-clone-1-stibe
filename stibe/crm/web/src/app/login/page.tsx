@@ -19,8 +19,8 @@ export default function Login() {
     setBusy(true);
     setErr("");
     try {
-      const r = await api("/auth/login", { method: "POST", body: { email, password: pw } });
-      localStorage.setItem("stibe_token", r.token);
+      await api("/auth/login", { method: "POST", body: { email, password: pw } });
+      localStorage.removeItem("stibe_token");
       router.push("/overview");
     } catch (x: any) {
       setErr(x.message);

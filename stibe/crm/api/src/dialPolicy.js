@@ -55,21 +55,29 @@ export const DeviceCreateSchema = z.strictObject({
   simNumber: z.string().trim().max(32).optional().nullable(),
 });
 
-export const MobileSyncInitSchema = z.strictObject({
-  phone: z.string().trim().min(3).max(32).optional(),
-  lead_id: z.string().uuid().optional().nullable(),
-  name: z.string().trim().max(120).optional().nullable(),
-  direction: z.enum(["inbound", "outbound"]).optional(),
-  outcome: z.string().trim().max(40).optional(),
-  duration_sec: z.number().int().min(0).max(86400).optional(),
-  started_at: z.string().optional().nullable(),
-  recording_key: z.string().trim().max(500).optional().nullable(),
-  recording_url: z.string().trim().max(1000).optional().nullable(),
-  transcript: z.string().max(100000).optional().nullable(),
-  translated_text: z.string().max(100000).optional().nullable(),
-  notes: z.string().max(2000).optional().nullable(),
-  callRequestId: z.string().trim().max(128).optional().nullable(),
-});
+export const MobileSyncInitSchema = z
+  .object({
+    phone: z.string().trim().min(3).max(32).optional().nullable(),
+    lead_id: z.string().uuid().optional().nullable(),
+    name: z.string().trim().max(120).optional().nullable(),
+    direction: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined),
+      z.enum(["inbound", "outbound"]).optional().nullable()
+    ),
+    outcome: z.string().trim().max(40).optional().nullable(),
+    duration_sec: z.preprocess(
+      (v) => (v === null || v === undefined || v === "" ? undefined : Math.round(Number(v))),
+      z.number().int().min(0).max(86400).optional().nullable()
+    ),
+    started_at: z.string().optional().nullable(),
+    recording_key: z.string().trim().max(500).optional().nullable(),
+    recording_url: z.string().trim().max(1000).optional().nullable(),
+    transcript: z.string().max(100000).optional().nullable(),
+    translated_text: z.string().max(100000).optional().nullable(),
+    notes: z.string().max(2000).optional().nullable(),
+    callRequestId: z.string().trim().max(128).optional().nullable(),
+  })
+  .strip();
 
 export function maskPhone(num = "") {
   const s = String(num || "").trim();

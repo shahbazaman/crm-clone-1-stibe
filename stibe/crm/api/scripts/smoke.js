@@ -93,6 +93,12 @@ r = await callAs("Device " + devTok, "POST", `/api/mobile/commands/${cmdId}/ack`
 r = await callAs("Device " + devTok, "POST", `/api/mobile/commands/${cmdId}/ack`, { state: "delivered" }); ok("invalid transition after final → 409", r.s === 409, r.j);
 r = await callAs("Device " + devTok, "POST", "/api/mobile/upload-url", { filename: "test.m4a", content_type: "audio/mp4" }); ok("mobile upload-url enforces storage config or signs", r.s === 201 ? Boolean(r.j.upload_url && r.j.recording_key) : r.s === 412, r.j);
 r = await callAs("Device " + devTok, "POST", "/api/mobile/sync/init", { phone: "+919876500001", duration_sec: 45, callRequestId: "req-smoke-1" }); ok("sync/init links callCommandId", r.s === 201 && r.j.callCommandId === cmdId, r.j);
+const dedupTs = new Date(Date.now() - 5000).toISOString();
+r = await callAs("Device " + devTok, "POST", "/api/mobile/sync/init", { phone: "+919876500088", outcome: "answered", durationSec: 23, startedAt: dedupTs });
+const firstCallId = r.j.id;
+ok("sync/init creates initial call row & maps answered->connected", r.s === 201 && r.j.has_recording === false, r.j);
+r = await callAs("Device " + devTok, "POST", "/api/mobile/sync/init", { phone: "+919876500088", outcome: "answered", durationSec: 23, startedAt: dedupTs, recordingKey: "tenants/smoke/calls/test.m4a" });
+ok("sync/init deduplicates & attaches camelCase recordingKey", r.s === 201 && r.j.id === firstCallId && r.j.deduplicated === true && r.j.has_recording === true && r.j.recording_key === "tenants/smoke/calls/test.m4a", r.j);
 r = await callAs("Device " + devTok, "POST", "/api/mobile/sync/init", { phone: "+919876500001", direction: "OUTGOING", outcome: null, duration_sec: 12.6, started_at: "", notes: null, extraAndroidField: "ignored" }); ok("sync/init handles nullable/outgoing/extra Android fields", r.s === 201 && r.j.ok === true, r.j);
 r = await callAs("Device " + devTok, "POST", "/api/mobile/sync/init", { phone: "+919876500001", direction: "UNKNOWN", started_at: Date.now() }); ok("sync/init handles epoch ms started_at & unknown direction", r.s === 201 && r.j.ok === true, r.j);
 const prevEp = process.env.R2_ENDPOINT, prevAk = process.env.R2_ACCESS_KEY_ID, prevSk = process.env.R2_SECRET_ACCESS_KEY, prevBk = process.env.R2_BUCKET, prevRg = process.env.R2_REGION;

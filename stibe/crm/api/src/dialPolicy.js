@@ -55,48 +55,68 @@ export const DeviceCreateSchema = z.strictObject({
   simNumber: z.string().trim().max(32).optional().nullable(),
 });
 
-export const MobileSyncInitSchema = z
-  .object({
-    phone: z.string().trim().min(3).max(32).optional().nullable(),
-    lead_id: z.string().uuid().optional().nullable(),
-    name: z.string().trim().max(120).optional().nullable(),
-    direction: z.preprocess((v) => {
-      if (typeof v !== "string" || !v.trim()) return undefined;
-      const s = v.trim().toLowerCase();
-      if (s === "outgoing" || s === "out" || s === "outbound") return "outbound";
-      if (s === "incoming" || s === "in" || s === "inbound" || s === "missed" || s === "rejected") return "inbound";
-      if (s === "unknown" || s === "none") return undefined;
-      return s;
-    }, z.enum(["inbound", "outbound"]).optional().nullable()),
-    outcome: z.string().trim().max(40).optional().nullable(),
-    duration_sec: z.preprocess(
-      (v) => (v === null || v === undefined || v === "" ? undefined : Math.round(Number(v))),
-      z.number().int().min(0).max(86400).optional().nullable()
-    ),
-    started_at: z.preprocess((v) => {
-      if (v === null || v === undefined || v === "") return undefined;
-      if (typeof v === "number" && Number.isFinite(v)) {
-        const ms = v > 1e12 ? v : v * 1000;
-        return new Date(ms).toISOString();
-      }
-      if (typeof v === "string") {
-        const t = v.trim();
-        if (/^\d{10,13}$/.test(t)) {
-          const num = Number(t);
-          return new Date(num > 1e12 ? num : num * 1000).toISOString();
+export const MobileSyncInitSchema = z.preprocess(
+  (raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const o = { ...raw };
+    if (o.phone === undefined && o.number !== undefined) o.phone = o.number;
+    if (o.lead_id === undefined && o.leadId !== undefined) o.lead_id = o.leadId;
+    if (o.duration_sec === undefined && o.durationSec !== undefined) o.duration_sec = o.durationSec;
+    if (o.started_at === undefined && o.startedAt !== undefined) o.started_at = o.startedAt;
+    if (o.recording_key === undefined && o.recordingKey !== undefined) o.recording_key = o.recordingKey;
+    if (o.recording_url === undefined && o.recordingUrl !== undefined) o.recording_url = o.recordingUrl;
+    if (o.translated_text === undefined && o.translatedText !== undefined) o.translated_text = o.translatedText;
+    if (o.callRequestId === undefined && o.call_request_id !== undefined) o.callRequestId = o.call_request_id;
+    return o;
+  },
+  z
+    .object({
+      phone: z.string().trim().min(3).max(32).optional().nullable(),
+      lead_id: z.string().uuid().optional().nullable(),
+      name: z.string().trim().max(120).optional().nullable(),
+      direction: z.preprocess((v) => {
+        if (typeof v !== "string" || !v.trim()) return undefined;
+        const s = v.trim().toLowerCase();
+        if (s === "outgoing" || s === "out" || s === "outbound") return "outbound";
+        if (s === "incoming" || s === "in" || s === "inbound" || s === "missed" || s === "rejected") return "inbound";
+        if (s === "unknown" || s === "none") return undefined;
+        return s;
+      }, z.enum(["inbound", "outbound"]).optional().nullable()),
+      outcome: z.preprocess((v) => {
+        if (typeof v !== "string" || !v.trim()) return undefined;
+        const s = v.trim().toLowerCase();
+        if (s === "answered" || s === "completed") return "connected";
+        return s;
+      }, z.string().trim().max(40).optional().nullable()),
+      duration_sec: z.preprocess(
+        (v) => (v === null || v === undefined || v === "" ? undefined : Math.round(Number(v))),
+        z.number().int().min(0).max(86400).optional().nullable()
+      ),
+      started_at: z.preprocess((v) => {
+        if (v === null || v === undefined || v === "") return undefined;
+        if (typeof v === "number" && Number.isFinite(v)) {
+          const ms = v > 1e12 ? v : v * 1000;
+          return new Date(ms).toISOString();
         }
-        return t;
-      }
-      return v;
-    }, z.string().refine((s) => Number.isFinite(Date.parse(s)), "Invalid timestamp").optional().nullable()),
-    recording_key: z.string().trim().max(500).optional().nullable(),
-    recording_url: z.string().trim().max(1000).optional().nullable(),
-    transcript: z.string().max(100000).optional().nullable(),
-    translated_text: z.string().max(100000).optional().nullable(),
-    notes: z.string().max(2000).optional().nullable(),
-    callRequestId: z.string().trim().max(128).optional().nullable(),
-  })
-  .strip();
+        if (typeof v === "string") {
+          const t = v.trim();
+          if (/^\d{10,13}$/.test(t)) {
+            const num = Number(t);
+            return new Date(num > 1e12 ? num : num * 1000).toISOString();
+          }
+          return t;
+        }
+        return v;
+      }, z.string().refine((s) => Number.isFinite(Date.parse(s)), "Invalid timestamp").optional().nullable()),
+      recording_key: z.string().trim().max(500).optional().nullable(),
+      recording_url: z.string().trim().max(1000).optional().nullable(),
+      transcript: z.string().max(100000).optional().nullable(),
+      translated_text: z.string().max(100000).optional().nullable(),
+      notes: z.string().max(2000).optional().nullable(),
+      callRequestId: z.string().trim().max(128).optional().nullable(),
+    })
+    .strip()
+);
 
 export function maskPhone(num = "") {
   const s = String(num || "").trim();

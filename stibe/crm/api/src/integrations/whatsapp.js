@@ -42,6 +42,7 @@ export async function sendTemplate(tid, to, name, lang = "en", params = []) {
 async function call(c, payload) {
   const r = await fetch(`https://graph.facebook.com/v21.0/${c.phone_number_id}/messages`, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: { Authorization: "Bearer " + c.token, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
@@ -53,6 +54,7 @@ async function call(c, payload) {
 export async function listTemplates(tid) {
   const c = await conn(tid);
   const r = await fetch(`https://graph.facebook.com/v21.0/${c.waba_id}/message_templates?limit=100`, {
+    signal: AbortSignal.timeout(15_000),
     headers: { Authorization: "Bearer " + c.token },
   });
   return (await r.json()).data || [];

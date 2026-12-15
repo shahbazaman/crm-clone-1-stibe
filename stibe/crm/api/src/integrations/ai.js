@@ -93,6 +93,7 @@ export async function resolveAiConfig(tid) {
 async function callOpenAiCompat(url, apiKey, model, messages, { json, max, extraHeaders = {} }) {
   const r = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(25_000),
     headers: {
       Authorization: "Bearer " + apiKey,
       "Content-Type": "application/json",
@@ -169,6 +170,7 @@ export async function ai(tid, messages, { json = false, max = 1200, tier = "defa
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${c.geminiKey}`,
           {
             method: "POST",
+            signal: AbortSignal.timeout(25_000),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               systemInstruction: sys ? { parts: [{ text: sys }] } : undefined,
@@ -213,6 +215,7 @@ export async function embedTexts(tid, texts = []) {
           `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${c.geminiKey}`,
           {
             method: "POST",
+            signal: AbortSignal.timeout(15_000),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ content: { parts: [{ text: String(text).slice(0, 4000) }] } }),
           }
@@ -230,6 +233,7 @@ export async function embedTexts(tid, texts = []) {
     try {
       const r = await fetch("https://openrouter.ai/api/v1/embeddings", {
         method: "POST",
+        signal: AbortSignal.timeout(15_000),
         headers: {
           Authorization: "Bearer " + c.openrouterKey,
           "Content-Type": "application/json",
@@ -287,6 +291,7 @@ export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mime
       fd.append("response_format", "json");
       const r = await fetch(ep.url, {
         method: "POST",
+        signal: AbortSignal.timeout(45_000),
         headers: { Authorization: "Bearer " + ep.key },
         body: fd,
       });

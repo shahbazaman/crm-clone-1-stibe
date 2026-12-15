@@ -8,10 +8,20 @@ import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.j
 import promotions from "./routes/promotions.js"; import payments from "./routes/payments.js"; import trash from "./routes/trash.js"; import team from "./routes/team.js"; import settings from "./routes/settings.js";
 import reports from "./routes/reports.js"; import dashboards from "./routes/dashboards.js"; import ads from "./routes/ads.js"; import webhooks, { publicForms } from "./routes/webhooks.js"; import { search, notif, work, enc, profile } from "./routes/misc.js";
 import mobile from "./routes/mobile.js"; import devices from "./routes/devices.js"; import knowledge from "./routes/knowledge.js"; import { validatePushEnv } from "./integrations/pushService.js"; import { startInProcessScheduler } from "./scheduler.js";
-export const app = express(); app.set("trust proxy", 1);
+export const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
 assertProdSecrets();
 validatePushEnv();
 getRedis();
+
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
+  next();
+});
 
 app.use((req, res, next) => {
   const startNs = process.hrtime.bigint();
@@ -51,4 +61,35 @@ v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", remind
 v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.use("/reports", reports); v.use("/dashboards", dashboards); v.use("/ads", ads);
 v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/ai", enc); v.use("/enceladus", enc); v.use("/me", profile); v.use("/knowledge", knowledge);
 app.use("/api/v1/crm", v); app.use((_q, res) => res.status(404).json({ error: "Not found" }));
-if (process.argv[1]?.endsWith("index.js")) { const port = process.env.PORT || 4000; startInProcessScheduler(); app.listen(port, () => console.log("Naume CRM API on :" + port)); }
+if (process.argv[1]?.endsWith("index.js")) {
+  const port = process.env.PORT || 4000;
+  startInProcessScheduler();
+  const server = app.listen(port, () => console.log("Naume CRM API on :" + port));
+
+  let closing = false;
+  const shutdown = (sig) => {
+    if (closing) return;
+    closing = true;
+    console.log(`[api] received ${sig}, draining connections...`);
+    const forceTimer = setTimeout(() => process.exit(1), 10_000);
+    forceTimer.unref();
+    server.close(async () => {
+      try {
+        await pool.end();
+      } catch {}
+      try {
+        const r = getRedis();
+        if (r) await r.quit();
+      } catch {}
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("unhandledRejection", (reason) => console.error("[unhandledRejection]", reason?.message || reason));
+  process.on("uncaughtException", (err) => {
+    console.error("[uncaughtException]", err?.message || err);
+    shutdown("uncaughtException");
+  });
+}

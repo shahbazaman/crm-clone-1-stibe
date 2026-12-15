@@ -790,6 +790,7 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true, fo
     } else if (c.recording_url) {
       const x = await getIntegration(tid, "exotel");
       const u = await fetch(c.recording_url, {
+        signal: AbortSignal.timeout(45_000),
         headers: x.api_key ? { Authorization: "Basic " + Buffer.from(`${x.api_key}:${x.api_token}`).toString("base64") } : {},
       });
       if (!u.ok) throw bad("Failed to download call audio", 502);

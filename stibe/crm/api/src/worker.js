@@ -1,5 +1,6 @@
 import { Worker, Queue } from "bullmq";
 import { q, one, rows, logActivity } from "./util.js";
+import { pool } from "./db.js";
 import { sendTemplate } from "./integrations/whatsapp.js";
 import { ai } from "./integrations/ai.js";
 import { decrypt } from "./crypto.js";
@@ -61,7 +62,9 @@ const metaWorker = new Worker(
     if (!pg) return { skipped: "no active page" };
     const token = decrypt(pg.page_token_enc)?.token;
     if (!token) return { skipped: "missing token" };
-    const formsRes = await fetch(`https://graph.facebook.com/v21.0/${pg.page_id}/leadgen_forms?access_token=${token}`);
+    const formsRes = await fetch(`https://graph.facebook.com/v21.0/${pg.page_id}/leadgen_forms?access_token=${token}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
     const forms = await formsRes.json().catch(() => ({ data: [] }));
     await q(
       "INSERT INTO meta_sync_runs(tenant_id, trigger_type, status, finished_at) VALUES($1, 'worker', 'completed', now())",
@@ -109,11 +112,7 @@ const callWorker = new Worker(
         },
         { role: "user", content: transcript },
       ],
-      { json: true }
-    );
-    const a = JSON.parse(out);
-    await q(
-      "UPDATE exotel_call_logs SET transcript=COALESCE($1,transcript), analysis=$2, analysis_status='done', analyzed_at=now() WHERE id=$3",
+      { json: true, max: 350, tier: "fast" }
       [transcript, a, c.id]
     );
     await q(
@@ -144,3 +143,22 @@ for (const [name, w] of [
 }
 
 console.log("Naume CRM BullMQ worker started (wa-broadcasts, meta-sync, reminder-alerts, call-analysis)");
+
+let shuttingDown = false;
+async function shutdownWorker(sig) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[worker] received ${sig}, closing BullMQ workers...`);
+  await Promise.allSettled([
+    waWorker.close(),
+    metaWorker.close(),
+    reminderWorker.close(),
+    callWorker.close(),
+    reminderQueue.close(),
+  ]);
+  await pool.end().catch(() => {});
+  process.exit(0);
+}
+process.on("SIGTERM", () => shutdownWorker("SIGTERM"));
+process.on("SIGINT", () => shutdownWorker("SIGINT"));
+process.on("unhandledRejection", (reason) => console.error("[worker unhandledRejection]", reason?.message || reason));

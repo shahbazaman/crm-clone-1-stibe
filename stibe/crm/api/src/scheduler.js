@@ -3,11 +3,55 @@ import { q, one, rows, getSetting } from "./util.js";
 import { sendTemplate } from "./integrations/whatsapp.js";
 import { graph, accountId } from "./integrations/meta.js";
 import { invalidateTenantCache } from "./redis.js";
+import { deleteR2Object, isR2Configured } from "./storage.js";
 
 /** Clean up expired single-use replay tokens from consumed_tokens. */
 export async function purgeExpiredTokens() {
   const res = await q("DELETE FROM consumed_tokens WHERE expires_at < now()");
   return res.rowCount || 0;
+}
+
+/** Notify 7 days ahead and optionally purge expired call recordings (default 90d, opt-in only). */
+export async function processRecordingRetention() {
+  const settings = await rows("SELECT tenant_id, value FROM tenant_settings WHERE key='retention_policy'");
+  let purged = 0;
+  for (const row of settings) {
+    const cfg = { recording_retention_days: 90, opt_in_purge: false, notify_days_before: 7, ...(row.value || {}) };
+    if (!cfg.opt_in_purge) continue;
+    const days = Math.max(7, Number(cfg.recording_retention_days || 90));
+    const warnDays = Math.max(1, days - Math.max(1, Number(cfg.notify_days_before || 7)));
+
+    const upcoming = await one(
+      "SELECT count(*)::int n FROM exotel_call_logs WHERE tenant_id=$1 AND (recording_key IS NOT NULL OR recording_url IS NOT NULL) AND started_at < now() - ($2 || ' days')::interval AND started_at >= now() - ($3 || ' days')::interval",
+      [row.tenant_id, String(warnDays), String(days)]
+    );
+    if (upcoming?.n > 0) {
+      const title = "Call recordings scheduled for retention purge";
+      const exists = await one(
+        "SELECT 1 FROM notifications WHERE tenant_id=$1 AND title=$2 AND created_at > now() - interval '6 days'",
+        [row.tenant_id, title]
+      ).catch(() => null);
+      if (!exists) {
+        await q(
+          "INSERT INTO notifications(tenant_id,title,body,link) VALUES($1,$2,$3,'/settings')",
+          [row.tenant_id, title, `${upcoming.n} recording(s) will be purged in ~${cfg.notify_days_before} days under your ${days}-day retention policy.`]
+        ).catch(() => {});
+      }
+    }
+
+    const expired = await rows(
+      "SELECT id, recording_key FROM exotel_call_logs WHERE tenant_id=$1 AND (recording_key IS NOT NULL OR recording_url IS NOT NULL) AND started_at < now() - ($2 || ' days')::interval LIMIT 50",
+      [row.tenant_id, String(days)]
+    );
+    for (const c of expired) {
+      if (c.recording_key && isR2Configured()) {
+        await deleteR2Object(c.recording_key).catch(() => {});
+      }
+      await q("UPDATE exotel_call_logs SET recording_key=NULL, recording_url=NULL WHERE id=$1 AND tenant_id=$2", [c.id, row.tenant_id]);
+      purged++;
+    }
+  }
+  return purged;
 }
 
 /** Run a scheduled task under a Postgres advisory lock so worker & in-process loops never collide. */
@@ -170,6 +214,7 @@ export async function startInProcessScheduler() {
         await scanInactiveLeads();
         await processScheduledBroadcasts();
         await purgeExpiredTokens();
+        await processRecordingRetention();
       });
     } catch (e) {
       console.error("[scheduler]", e.message);

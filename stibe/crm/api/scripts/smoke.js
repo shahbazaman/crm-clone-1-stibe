@@ -213,6 +213,8 @@ ok("suspended tenant blocks active JWT → 403", r.s === 403, r.j);
 await pool.query("UPDATE tenants SET status='active' WHERE slug=$1", [slugB]);
 tok = savedTok;
 
+r = await call("GET", A + "/settings/usage"); ok("usage & retention endpoint returns defaults", r.s === 200 && r.j.today && r.j.limits?.hard_calls_day > 0 && r.j.retention?.recording_retention_days === 90, r.j);
+r = await call("PUT", A + "/settings/retention", { recording_retention_days: 90, opt_in_purge: true, notify_days_before: 7 }); ok("save opt-in retention policy", r.s === 200 && r.j.opt_in_purge === true && r.j.notify_days_before === 7, r.j);
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
 r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);

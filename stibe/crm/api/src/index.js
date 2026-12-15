@@ -1,4 +1,7 @@
-import express from "express"; import cors from "cors"; import { rateLimit } from "express-rate-limit";
+import express from "express";
+import crypto from "crypto";
+import cors from "cors";
+import { rateLimit } from "express-rate-limit";
 import { auth, login, logout, forgot, reset, exchangeImpersonation, assertProdSecrets } from "./auth.js"; import { pool } from "./db.js"; import { getRedis, isRedisReady } from "./redis.js";
 import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.js"; import reminders from "./routes/reminders.js"; import calls from "./routes/calls.js"; import whatsapp from "./routes/whatsapp.js";
 import promotions from "./routes/promotions.js"; import payments from "./routes/payments.js"; import trash from "./routes/trash.js"; import team from "./routes/team.js"; import settings from "./routes/settings.js";
@@ -8,6 +11,22 @@ export const app = express(); app.set("trust proxy", 1);
 assertProdSecrets();
 validatePushEnv();
 getRedis();
+
+app.use((req, res, next) => {
+  const startNs = process.hrtime.bigint();
+  const reqId = String(req.headers["x-request-id"] || crypto.randomUUID());
+  req.id = reqId;
+  res.setHeader("X-Request-Id", reqId);
+  res.on("finish", () => {
+    const cleanPath = (req.originalUrl || req.url || "").split("?")[0];
+    if (cleanPath === "/health" && res.statusCode < 500 && process.env.LOG_HEALTH !== "true") return;
+    if (process.env.NODE_ENV === "test" && process.env.LOG_HTTP !== "true") return;
+    const ms = Number(process.hrtime.bigint() - startNs) / 1e6;
+    const bytes = Number(res.getHeader("content-length") || 0);
+    console.log(JSON.stringify({ ts: new Date().toISOString(), type: "http", reqId, method: req.method, path: cleanPath, status: res.statusCode, ms: Math.round(ms * 10) / 10, bytes }));
+  });
+  next();
+});
 app.use(cors({ origin: (process.env.WEB_ORIGIN || "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean), credentials: true }));
 app.use(express.json({ limit: "15mb", verify: (req, _res, buf) => { req.rawBody = buf; } })); app.use(express.urlencoded({ extended: true }));
 app.get("/health", async (_q, res) => { try { await pool.query("select 1"); res.json({ ok: true, redis: isRedisReady() }); } catch { res.status(500).json({ ok: false }); } });

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const cfg = () => ({
@@ -69,4 +69,12 @@ export async function getR2ObjectStream(recordingKey) {
     contentType: out.ContentType || "audio/mpeg",
     contentLength: out.ContentLength,
   };
+}
+
+export async function deleteR2Object(recordingKey) {
+  const client = getS3Client();
+  const c = cfg();
+  if (!client || !recordingKey) return false;
+  await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: recordingKey }));
+  return true;
 }

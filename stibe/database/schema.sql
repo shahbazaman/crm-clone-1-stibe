@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS subscription_enquiries (id uuid PRIMARY KEY DEFAULT g
 CREATE TABLE IF NOT EXISTS tenant_campaign_visibility (tenant_id uuid, campaign text, visible boolean DEFAULT true, PRIMARY KEY (tenant_id, campaign));
 CREATE TABLE IF NOT EXISTS campaign_routing_rules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, campaign text, target_tenant_id uuid, created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS consumed_tokens (jti text PRIMARY KEY, expires_at timestamptz NOT NULL DEFAULT (now() + interval '5 minutes'));
+CREATE TABLE IF NOT EXISTS tenant_usage_daily (tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, day date NOT NULL DEFAULT ((now() AT TIME ZONE 'Asia/Kolkata')::date), ai_calls int NOT NULL DEFAULT 0, ai_tokens int NOT NULL DEFAULT 0, stt_calls int NOT NULL DEFAULT 0, stt_seconds int NOT NULL DEFAULT 0, PRIMARY KEY (tenant_id, day));
 
 -- default feature catalogue (configuration, not demo data)
 INSERT INTO feature_definitions(key,label,premium) VALUES

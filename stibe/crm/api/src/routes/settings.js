@@ -93,4 +93,26 @@ r.post("/google-sheets/sync", adm, wrap(async (req, res) => {
   const out = await syncGoogleSheet(req.user.tid, { direction: req.body?.direction || "both", tab: req.body?.tab || "Sheet1" });
   res.json(out);
 }));
+r.get("/usage", wrap(async (req, res) => {
+  const { getTenantAiLimits } = await import("../integrations/ai.js");
+  const limits = await getTenantAiLimits(req.user.tid);
+  const today = await one(
+    "SELECT COALESCE(ai_calls,0)::int ai_calls, COALESCE(ai_tokens,0)::int ai_tokens, COALESCE(stt_calls,0)::int stt_calls, COALESCE(stt_seconds,0)::int stt_seconds FROM tenant_usage_daily WHERE tenant_id=$1 AND day=(now() AT TIME ZONE 'Asia/Kolkata')::date",
+    [req.user.tid]
+  ) || { ai_calls: 0, ai_tokens: 0, stt_calls: 0, stt_seconds: 0 };
+  const days = await rows("SELECT day, ai_calls, ai_tokens, stt_calls, stt_seconds FROM tenant_usage_daily WHERE tenant_id=$1 ORDER BY day DESC LIMIT 30", [req.user.tid]);
+  const retention = await getSetting(req.user.tid, "retention_policy", { recording_retention_days: 90, opt_in_purge: false, notify_days_before: 7 });
+  res.json({ today, limits, days, retention });
+}));
+r.put("/retention", adm, wrap(async (req, res) => {
+  const b = req.body || {};
+  const next = {
+    recording_retention_days: Math.max(7, Math.min(3650, Number(b.recording_retention_days) || 90)),
+    opt_in_purge: Boolean(b.opt_in_purge),
+    notify_days_before: Math.max(1, Math.min(30, Number(b.notify_days_before) || 7)),
+  };
+  await setSetting(req.user.tid, "retention_policy", next);
+  await audit(req, "settings.retention", "retention", req.user.tid);
+  res.json(next);
+}));
 export default r;

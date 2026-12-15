@@ -1,4 +1,5 @@
 import express from "express";
+import compression from "compression";
 import crypto from "crypto";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
@@ -27,6 +28,15 @@ app.use((req, res, next) => {
   });
   next();
 });
+app.use(
+  compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      if (req.headers["x-no-compression"]) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
 app.use(cors({ origin: (process.env.WEB_ORIGIN || "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean), credentials: true }));
 app.use(express.json({ limit: "15mb", verify: (req, _res, buf) => { req.rawBody = buf; } })); app.use(express.urlencoded({ extended: true }));
 app.get("/health", async (_q, res) => { try { await pool.query("select 1"); res.json({ ok: true, redis: isRedisReady() }); } catch { res.status(500).json({ ok: false }); } });

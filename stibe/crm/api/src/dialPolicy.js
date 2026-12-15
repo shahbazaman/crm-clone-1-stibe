@@ -65,6 +65,7 @@ export const MobileSyncInitSchema = z
       const s = v.trim().toLowerCase();
       if (s === "outgoing" || s === "out" || s === "outbound") return "outbound";
       if (s === "incoming" || s === "in" || s === "inbound" || s === "missed" || s === "rejected") return "inbound";
+      if (s === "unknown" || s === "none") return undefined;
       return s;
     }, z.enum(["inbound", "outbound"]).optional().nullable()),
     outcome: z.string().trim().max(40).optional().nullable(),
@@ -72,7 +73,22 @@ export const MobileSyncInitSchema = z
       (v) => (v === null || v === undefined || v === "" ? undefined : Math.round(Number(v))),
       z.number().int().min(0).max(86400).optional().nullable()
     ),
-    started_at: z.string().optional().nullable(),
+    started_at: z.preprocess((v) => {
+      if (v === null || v === undefined || v === "") return undefined;
+      if (typeof v === "number" && Number.isFinite(v)) {
+        const ms = v > 1e12 ? v : v * 1000;
+        return new Date(ms).toISOString();
+      }
+      if (typeof v === "string") {
+        const t = v.trim();
+        if (/^\d{10,13}$/.test(t)) {
+          const num = Number(t);
+          return new Date(num > 1e12 ? num : num * 1000).toISOString();
+        }
+        return t;
+      }
+      return v;
+    }, z.string().refine((s) => Number.isFinite(Date.parse(s)), "Invalid timestamp").optional().nullable()),
     recording_key: z.string().trim().max(500).optional().nullable(),
     recording_url: z.string().trim().max(1000).optional().nullable(),
     transcript: z.string().max(100000).optional().nullable(),

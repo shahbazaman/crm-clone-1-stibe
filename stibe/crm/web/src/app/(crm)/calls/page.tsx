@@ -4,10 +4,12 @@ import Link from "next/link";
 import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone, Sparkles } from "lucide-react";
 import { PageHeader, Kpi, Card, RangeBar, rq, Table, Pager, Loading, Modal, Field, ErrorBox, Tabs } from "@/components/ui";
 import { useApi, api, dur, fdate, download } from "@/lib/api";
+import dynamic from "next/dynamic";
 import { playSound } from "@/lib/sound";
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import AudioPlayer from "@/components/AudioPlayer";
 import CallButton from "@/components/CallButton";
+
+const CallsTrendLine = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.CallsTrendLine), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" /> });
 
 const METHOD_LABEL: Record<string, string> = {
   exotel: "Exotel Cloud",
@@ -117,19 +119,7 @@ export default function Calls() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card idx={1} title="Call Trend (30 days)" className="lg:col-span-2">
           {s.data.trend.length ? (
-            <div className="h-64">
-              <ResponsiveContainer>
-                <LineChart data={Object.values(days)}>
-                  <XAxis dataKey="d" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} />
-                  <Tooltip />
-                  <Legend />
-                  <Line dataKey="connected" stroke="#16a34a" strokeWidth={2} />
-                  <Line dataKey="no answer" stroke="#f59e0b" strokeWidth={2} />
-                  <Line dataKey="busy" stroke="#ef4444" strokeWidth={2} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            <CallsTrendLine data={Object.values(days)} />
           ) : (
             <p className="py-14 text-center text-sm text-muted">No calls in this period.</p>
           )}

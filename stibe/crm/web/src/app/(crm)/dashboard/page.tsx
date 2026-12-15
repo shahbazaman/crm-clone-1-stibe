@@ -6,9 +6,12 @@ import {
   IndianRupee, Trophy, CalendarDays, AlertTriangle, ArrowUpRight, ArrowRight,
   Target, BarChart3, Megaphone
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { Card, Kpi, RangeBar, rq, Table, Loading, ErrorBox } from "@/components/ui";
 import { useApi, inr } from "@/lib/api";
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from "recharts";
+
+const MarketingTrendLine = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.MarketingTrendLine), { ssr: false, loading: () => <div className="h-52 animate-pulse rounded-2xl bg-subtle/60" /> });
+const MarketingLeadsVsMessagesPie = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.MarketingLeadsVsMessagesPie), { ssr: false, loading: () => <div className="h-52 animate-pulse rounded-2xl bg-subtle/60" /> });
 
 export default function Marketing() {
   const [range, setRange] = useState("today");
@@ -159,35 +162,12 @@ export default function Marketing() {
       {/* Bottom 3 Charts */}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card idx={1} title="Leads & Chats Trend">
-          <div className="h-52">
-            <ResponsiveContainer>
-              <LineChart data={(d.trend || []).map((t: any) => ({ ...t, day: String(t.day).slice(5, 10) }))}>
-                <XAxis dataKey="day" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Line dataKey="leads" name="Leads" stroke="#3b82f6" strokeWidth={2} dot={false} />
-                <Line dataKey="chats" name="Chats" stroke="#f59e0b" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          <MarketingTrendLine data={(d.trend || []).map((t: any) => ({ ...t, day: String(t.day).slice(5, 10) }))} />
         </Card>
 
         <Card idx={2} title="Leads vs Messages">
           {lv.leads + lv.messages > 0 ? (
-            <div className="h-52">
-              <ResponsiveContainer>
-                <PieChart>
-                  <Pie data={lvData} dataKey="value" nameKey="name" innerRadius={48} outerRadius={74} paddingAngle={3}>
-                    {lvData.map((e) => (
-                      <Cell key={e.name} fill={e.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
+            <MarketingLeadsVsMessagesPie data={lvData} />
           ) : (
             <div className="flex h-52 items-center justify-center text-sm text-muted">No leads or messages yet</div>
           )}

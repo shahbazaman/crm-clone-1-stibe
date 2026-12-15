@@ -1,10 +1,13 @@
 "use client";
+import dynamic from "next/dynamic";
 import { Kanban, Users, IndianRupee, Percent, CheckCircle2, TrendingUp } from "lucide-react";
 import { PageHeader, Card, Kpi, Table, Loading } from "@/components/ui";
 import { useApi, inr } from "@/lib/api";
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
 
-const COLORS = ["#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#7B392D", "#06b6d4", "#ec4899"];
+const ForecastPipelinePie = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.ForecastPipelinePie), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" /> });
+const ForecastRevenueBar = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.ForecastRevenueBar), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" /> });
+const ForecastWonLostBar = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.ForecastWonLostBar), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" /> });
+const ForecastAdmissionsBar = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.ForecastAdmissionsBar), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" /> });
 
 export default function Forecast() {
   const { data: d } = useApi<any>("/dashboards/forecast");
@@ -43,19 +46,7 @@ export default function Forecast() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card idx={1} title="Open Pipeline by Stage">
           {nonEmptyStages.length ? (
-            <div className="h-64">
-              <ResponsiveContainer>
-                <PieChart>
-                  <Pie data={nonEmptyStages} dataKey="leads" nameKey="label" innerRadius={52} outerRadius={84} paddingAngle={2}>
-                    {nonEmptyStages.map((s: any, i: number) => (
-                      <Cell key={s.slug} fill={s.color || COLORS[i % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
+            <ForecastPipelinePie data={nonEmptyStages} />
           ) : (
             <p className="py-16 text-center text-sm text-muted">No open leads in pipeline.</p>
           )}
@@ -63,16 +54,7 @@ export default function Forecast() {
 
         <Card idx={2} title="Weighted Revenue by Stage">
           {nonEmptyStages.length ? (
-            <div className="h-64">
-              <ResponsiveContainer>
-                <BarChart data={nonEmptyStages.slice(0, 8)}>
-                  <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 10 }} />
-                  <Tooltip />
-                  <Bar dataKey="weighted_revenue" name="Weighted ₹" fill="#7B392D" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <ForecastRevenueBar data={nonEmptyStages.slice(0, 8)} />
           ) : (
             <p className="py-16 text-center text-sm text-muted">No open pipeline revenue forecast yet.</p>
           )}
@@ -80,18 +62,7 @@ export default function Forecast() {
 
         <Card idx={3} title="Won vs Lost Trend">
           {(d.wonLostTrend || []).length ? (
-            <div className="h-64">
-              <ResponsiveContainer>
-                <BarChart data={d.wonLostTrend}>
-                  <XAxis dataKey="m" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Legend />
-                  <Bar dataKey="won" name="Won" fill="#16a34a" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="lost" name="Lost" fill="#ef4444" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <ForecastWonLostBar data={d.wonLostTrend} />
           ) : (
             <p className="py-16 text-center text-sm text-muted">Won/lost monthly history appears as leads close.</p>
           )}
@@ -99,18 +70,7 @@ export default function Forecast() {
 
         <Card idx={4} title="Revenue Trend (Admissions)">
           {d.trend.length ? (
-            <div className="h-64">
-              <ResponsiveContainer>
-                <BarChart data={d.trend}>
-                  <XAxis dataKey="m" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Legend />
-                  <Bar dataKey="revenue" name="Revenue (₹)" fill="#7B392D" radius={[8, 8, 0, 0]} />
-                  <Bar dataKey="admissions" name="Admissions" fill="#0a0a0b" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <ForecastAdmissionsBar data={d.trend} />
           ) : (
             <p className="py-12 text-center text-sm text-muted">Revenue history appears once admissions are recorded in Payments.</p>
           )}

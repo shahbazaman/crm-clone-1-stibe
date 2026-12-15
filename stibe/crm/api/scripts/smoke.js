@@ -214,4 +214,6 @@ await pool.query("UPDATE tenants SET status='active' WHERE slug=$1", [slugB]);
 tok = savedTok;
 
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
+r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
+r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

@@ -97,4 +97,26 @@ r.post("/meta", wrap(async (req, res) => {
 export const publicForms = Router();
 publicForms.post("/forms/:key", wrap(async (req, res) => { const f = await one("SELECT * FROM web_forms WHERE public_key=$1 AND active", [req.params.key]); if (!f) return res.sendStatus(404); const m = { name: "name", phone: "phone", email: "email", ...f.field_map }; const b = req.body || {};
   const { lead } = await upsertLead(f.tenant_id, { name: b[m.name], phone: b[m.phone], email: b[m.email], source: "web_form", extra: { form_name: f.name, custom_fields: b } }); await q("INSERT INTO web_form_submissions(form_id,tenant_id,payload,lead_id) VALUES($1,$2,$3,$4)", [f.id, f.tenant_id, b, lead?.id]); res.json({ ok: true }); }));
+
+publicForms.post("/enquiries", wrap(async (req, res) => {
+  const b = req.body || {};
+  const company = String(b.company || "").trim();
+  const email = String(b.email || "").trim();
+  if (!company || !email || !email.includes("@")) {
+    return res.status(400).json({ error: "Company name and a valid email are required" });
+  }
+  await q(
+    "INSERT INTO subscription_enquiries(company,plan,contact,email,team_size,details) VALUES($1,$2,$3,$4,$5,$6)",
+    [
+      company.slice(0, 120),
+      b.plan ? String(b.plan).slice(0, 60) : null,
+      b.contact ? String(b.contact).slice(0, 120) : null,
+      email.slice(0, 160),
+      b.team_size ? String(b.team_size).slice(0, 40) : null,
+      b.details ? String(b.details).slice(0, 1000) : null,
+    ]
+  );
+  res.status(201).json({ ok: true });
+}));
+
 export default r;

@@ -60,10 +60,13 @@ export const MobileSyncInitSchema = z
     phone: z.string().trim().min(3).max(32).optional().nullable(),
     lead_id: z.string().uuid().optional().nullable(),
     name: z.string().trim().max(120).optional().nullable(),
-    direction: z.preprocess(
-      (v) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined),
-      z.enum(["inbound", "outbound"]).optional().nullable()
-    ),
+    direction: z.preprocess((v) => {
+      if (typeof v !== "string" || !v.trim()) return undefined;
+      const s = v.trim().toLowerCase();
+      if (s === "outgoing" || s === "out" || s === "outbound") return "outbound";
+      if (s === "incoming" || s === "in" || s === "inbound" || s === "missed" || s === "rejected") return "inbound";
+      return s;
+    }, z.enum(["inbound", "outbound"]).optional().nullable()),
     outcome: z.string().trim().max(40).optional().nullable(),
     duration_sec: z.preprocess(
       (v) => (v === null || v === undefined || v === "" ? undefined : Math.round(Number(v))),

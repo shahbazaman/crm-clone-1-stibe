@@ -53,6 +53,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [searching, setSearching] = useState(false);
   const [selIdx, setSelIdx] = useState(0);
   const [brk, setBrk] = useState<string | null>(null);
+  const [brkStartedAt, setBrkStartedAt] = useState<string | null>(null);
+  const [brkSecs, setBrkSecs] = useState(0);
+  const [brkAlertDismissed, setBrkAlertDismissed] = useState(false);
+  const [brkAlertedSound, setBrkAlertedSound] = useState(false);
 
   const me = useApi<any>(ready ? "/me" : null);
   const unread = useApi<any>(ready ? "/whatsapp/unread" : null);
@@ -85,7 +89,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       if (el.closest(".btn, .bento-interactive")) return playSound("click");
     };
     document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
+    const onWheel = () => {
+      const a = document.activeElement as HTMLInputElement | null;
+      if (a && a.tagName === "INPUT" && a.type === "number") a.blur();
+    };
+    document.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("wheel", onWheel);
+    };
   }, []);
 
   useEffect(() => {
@@ -149,13 +161,22 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     ["mousemove", "keydown", "click"].forEach((e) => addEventListener(e, act));
     const beat = () => {
       const idle = Date.now() - last;
-      api("/work/heartbeat", {
+      api<any>("/work/heartbeat", {
         method: "POST",
         body: {
           state: brk ? "on_break" : document.hidden || idle > 600000 ? "away" : idle > 120000 ? "idle" : "active",
           tab_switches: tabs,
         },
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (res?.onBreak && res.breakStartedAt) {
+            setBrkStartedAt(res.breakStartedAt);
+          }
+          if (res?.breakOverLimit) {
+            notifs.reload();
+          }
+        })
+        .catch(() => {});
       tabs = 0;
     };
     beat();
@@ -168,12 +189,48 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   }, [ready, brk]);
 
   useEffect(() => {
-    if (ready) api("/work/break").then((b) => setBrk(b.kind)).catch(() => {});
+    if (ready) {
+      api<any>("/work/break")
+        .then((b) => {
+          setBrk(b.kind || null);
+          setBrkStartedAt(b.started_at || null);
+          setBrkSecs(Number(b.elapsed_sec || 0));
+        })
+        .catch(() => {});
+    }
   }, [ready]);
 
+  useEffect(() => {
+    if (!brk || !brkStartedAt) {
+      setBrkSecs(0);
+      setBrkAlertDismissed(false);
+      setBrkAlertedSound(false);
+      return;
+    }
+    const tick = () => {
+      const sec = Math.max(0, Math.floor((Date.now() - new Date(brkStartedAt).getTime()) / 1000));
+      setBrkSecs(sec);
+    };
+    tick();
+    const id = setInterval(tick, 15_000);
+    return () => clearInterval(id);
+  }, [brk, brkStartedAt]);
+
+  useEffect(() => {
+    if (brk && brkSecs >= 3600 && !brkAlertedSound) {
+      setBrkAlertedSound(true);
+      playSound("toggle");
+      notifs.reload();
+    }
+  }, [brk, brkSecs, brkAlertedSound, notifs.reload]);
+
   const setBreak = async (kind: string | null) => {
-    await api("/work/break", { method: "POST", body: { kind } });
+    const res = await api<any>("/work/break", { method: "POST", body: { kind } });
     setBrk(kind);
+    setBrkStartedAt(kind ? res?.started_at || new Date().toISOString() : null);
+    setBrkSecs(0);
+    setBrkAlertDismissed(false);
+    setBrkAlertedSound(false);
     setMenu("");
   };
 
@@ -430,15 +487,20 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
           <div className="relative">
             <button
-              className={iconBtn + (brk ? " !bg-brand !text-white live-pulse" : "")}
+              className={iconBtn + (brk ? (brkSecs >= 3600 ? " !bg-red-600 !text-white live-pulse" : " !bg-brand !text-white live-pulse") : "")}
               onClick={() => {
                 playSound("click");
                 setMenu(menu === "break" ? "" : "break");
               }}
               aria-label="Break"
-              title="Break status"
+              title={brk ? `${brk} break (${Math.floor(brkSecs / 60)}m)` : "Break status"}
             >
               <Coffee size={17} />
+              {brk && (
+                <span className="ml-1 hidden font-mono text-[10px] font-bold sm:inline">
+                  {Math.floor(brkSecs / 60)}m
+                </span>
+              )}
             </button>
             {menu === "break" && (
               <div className="bento animate-dropdown absolute left-0 top-11 z-30 w-52 p-2 text-sm">
@@ -560,6 +622,32 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-20 pr-0.5 md:pb-4">
+          {brk && brkSecs >= 3600 && !brkAlertDismissed && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-300 bg-red-50 px-4 py-2.5 text-xs text-red-900 shadow-xs dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+              <div className="flex items-center gap-2 font-semibold">
+                <Coffee size={15} className="shrink-0 text-red-600 dark:text-red-400" />
+                <span>
+                  Your <span className="capitalize">{brk}</span> break has exceeded 1 hour ({Math.floor(brkSecs / 60)} min). End break when you resume work.
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBreak(null)}
+                  className="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
+                >
+                  End Break
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBrkAlertDismissed(true)}
+                  className="rounded-lg border border-red-300 px-2 py-1 text-xs hover:bg-red-100 dark:border-red-800 dark:hover:bg-red-900/40"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
           {children}
         </main>
       </div>

@@ -6,6 +6,7 @@ import { app } from "../src/index.js";
 import { pool } from "../src/db.js";
 import { encrypt, decrypt } from "../src/crypto.js";
 import { assertJwtSecret, invalidateTenantAuthCache } from "../src/auth.js";
+import { parseFirebaseServiceAccount } from "../src/integrations/pushService.js";
 const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
 const call = async (m, p, b, raw) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j }; };
@@ -223,6 +224,21 @@ r = await call("PUT", A + "/settings/retention", { recording_retention_days: 90,
 r = await call("GET", A + "/dashboards/sales?range=7d"); ok("sales dashboard CTE trend works", r.s === 200 && Array.isArray(r.j.trend) && r.j.trend.length >= 1, r.j);
 r = await call("POST", A + "/whatsapp/upload-media", { filename: "xss.html", content_type: "text/html" }); ok("whatsapp upload-media blocks text/html → 400", r.s === 400, r.j);
 const hdrRes = await fetch(base + "/health"); ok("API security headers set", hdrRes.headers.get("x-content-type-options") === "nosniff" && hdrRes.headers.get("x-frame-options") === "DENY", hdrRes.status);
+const saParsed = parseFirebaseServiceAccount('{"project_id":"demo","private_key":"a\\\\nb"}');
+ok("firebase service account parses escaped newlines safely", saParsed.private_key === "a\nb", saParsed);
+
+// Work break tracking + 1h overlong break alert + unified team time/performance report
+r = await call("POST", A + "/work/break", { kind: "food" });
+ok("start food break", r.s === 200 && r.j.onBreak === true && r.j.kind === "food" && Boolean(r.j.started_at), r.j);
+await pool.query("UPDATE work_activity_segments SET started_at = now() - interval '65 minutes' WHERE tenant_id=$1 AND ended_at IS NULL", [impTenantId]);
+r = await call("POST", A + "/work/heartbeat", { state: "on_break", tab_switches: 1 });
+ok("heartbeat detects 1h+ overlong break", r.s === 200 && r.j.breakOverLimit === true && r.j.breakElapsedSec >= 3600, r.j);
+const brkRep = await call("GET", A + "/reports/work-activity?range=7d");
+ok("work-activity includes break log & teamPerformance", brkRep.s === 200 && Array.isArray(brkRep.j.teamPerformance) && brkRep.j.breaks?.some((b) => b.over_1h === true), brkRep.j);
+const brkNotifs = await call("GET", A + "/notifications");
+ok("1h break alert notification created", brkNotifs.s === 200 && brkNotifs.j.some((x) => /exceeded 1 hour/i.test(x.title)), brkNotifs.j);
+r = await call("POST", A + "/work/break", { kind: null });
+ok("end break", r.s === 200 && r.j.onBreak === false, r.j);
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
 r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);

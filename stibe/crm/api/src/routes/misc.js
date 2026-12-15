@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js";
+import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js"; import { checkOverlongBreaks } from "../scheduler.js";
 export const search = Router(); export const notif = Router(); export const work = Router(); export const enc = Router(); export const profile = Router();
 search.get("/", wrap(async (req, res) => {
   const s = (req.query.q || "").trim();
@@ -33,14 +33,48 @@ profile.post("/password", wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 // Work activity: client sends a heartbeat every ~90s with its visible state; breaks via /break
-work.post("/heartbeat", wrap(async (req, res) => { const st = ["active", "idle", "away", "on_break", "on_call"].includes(req.body.state) ? req.body.state : "active"; const { uid, tid } = req.user;
+work.post("/heartbeat", wrap(async (req, res) => {
+  const st = ["active", "idle", "away", "on_break", "on_call"].includes(req.body.state) ? req.body.state : "active";
+  const { uid, tid } = req.user;
   let s = await one("SELECT * FROM work_activity_sessions WHERE user_id=$1 AND ended_at IS NULL AND last_heartbeat_at>now()-interval '5 minutes' ORDER BY started_at DESC LIMIT 1", [uid]);
-  if (!s) s = await one("INSERT INTO work_activity_sessions(tenant_id,user_id,state) VALUES($1,$2,$3) RETURNING *", [tid, uid, st]); const gap = Math.min(300, Math.round((Date.now() - new Date(s.last_heartbeat_at)) / 1000));
-  await q("UPDATE work_activity_sessions SET last_heartbeat_at=now(), state=$1 WHERE id=$2", [st, s.id]); const col = { active: "active_sec", on_call: "active_sec", idle: "idle_sec", away: "away_sec", on_break: "away_sec" }[st];
-  await q(`INSERT INTO work_activity_daily(tenant_id,user_id,day,${col},tab_switches) VALUES($1,$2,(now() AT TIME ZONE 'Asia/Kolkata')::date,$3,$4) ON CONFLICT (tenant_id,user_id,day) DO UPDATE SET ${col}=work_activity_daily.${col}+$3, tab_switches=work_activity_daily.tab_switches+$4`, [tid, uid, s.id === undefined ? 0 : gap, req.body.tab_switches || 0]); res.json({ ok: true }); }));
-work.post("/break", wrap(async (req, res) => { const kind = req.body.kind; if (!kind) { await q("UPDATE work_activity_segments SET ended_at=now() WHERE user_id=$1 AND ended_at IS NULL", [req.user.uid]); return res.json({ ok: true, onBreak: false }); }
-  if (!["food", "break", "other"].includes(kind)) throw bad("Invalid break kind"); await q("INSERT INTO work_activity_segments(tenant_id,user_id,state,started_at,break_kind) VALUES($1,$2,'on_break',now(),$3)", [req.user.tid, req.user.uid, kind]); res.json({ ok: true, onBreak: true, kind }); }));
-work.get("/break", wrap(async (req, res) => res.json(await one("SELECT break_kind kind, started_at FROM work_activity_segments WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1", [req.user.uid]) || { kind: null })));
+  const isNewSession = !s;
+  if (!s) s = await one("INSERT INTO work_activity_sessions(tenant_id,user_id,state) VALUES($1,$2,$3) RETURNING *", [tid, uid, st]);
+  const gap = isNewSession ? 0 : Math.min(300, Math.max(0, Math.round((Date.now() - new Date(s.last_heartbeat_at)) / 1000)));
+  await q("UPDATE work_activity_sessions SET last_heartbeat_at=now(), state=$1 WHERE id=$2", [st, s.id]);
+  const col = { active: "active_sec", on_call: "active_sec", idle: "idle_sec", away: "away_sec", on_break: "break_sec" }[st];
+  await q(
+    `INSERT INTO work_activity_daily(tenant_id,user_id,day,${col},tab_switches) VALUES($1,$2,(now() AT TIME ZONE 'Asia/Kolkata')::date,$3,$4)
+     ON CONFLICT (tenant_id,user_id,day) DO UPDATE SET ${col}=work_activity_daily.${col}+$3, tab_switches=work_activity_daily.tab_switches+$4`,
+    [tid, uid, gap, Number(req.body.tab_switches || 0)]
+  );
+  if (st === "on_break") await checkOverlongBreaks(uid).catch(() => {});
+  const curBrk = await one("SELECT break_kind kind, started_at FROM work_activity_segments WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1", [uid]);
+  const elapsedSec = curBrk?.started_at ? Math.max(0, Math.floor((Date.now() - new Date(curBrk.started_at)) / 1000)) : 0;
+  res.json({ ok: true, onBreak: Boolean(curBrk?.kind), breakKind: curBrk?.kind || null, breakStartedAt: curBrk?.started_at || null, breakElapsedSec: elapsedSec, breakOverLimit: elapsedSec >= 3600 });
+}));
+
+work.post("/break", wrap(async (req, res) => {
+  const kind = req.body.kind;
+  await q("UPDATE work_activity_segments SET ended_at=now() WHERE user_id=$1 AND ended_at IS NULL", [req.user.uid]);
+  if (!kind) {
+    await q("UPDATE work_activity_sessions SET state='active', last_heartbeat_at=now() WHERE user_id=$1 AND ended_at IS NULL", [req.user.uid]);
+    return res.json({ ok: true, onBreak: false, kind: null, started_at: null });
+  }
+  if (!["food", "break", "other"].includes(kind)) throw bad("Invalid break kind");
+  const seg = await one(
+    "INSERT INTO work_activity_segments(tenant_id,user_id,state,started_at,break_kind) VALUES($1,$2,'on_break',now(),$3) RETURNING break_kind kind, started_at",
+    [req.user.tid, req.user.uid, kind]
+  );
+  await q("UPDATE work_activity_sessions SET state='on_break', last_heartbeat_at=now() WHERE user_id=$1 AND ended_at IS NULL", [req.user.uid]);
+  res.json({ ok: true, onBreak: true, kind: seg.kind, started_at: seg.started_at });
+}));
+
+work.get("/break", wrap(async (req, res) => {
+  const b = await one("SELECT break_kind kind, started_at FROM work_activity_segments WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1", [req.user.uid]);
+  if (!b) return res.json({ kind: null, started_at: null, elapsed_sec: 0, over_limit: false });
+  const elapsedSec = b.started_at ? Math.max(0, Math.floor((Date.now() - new Date(b.started_at)) / 1000)) : 0;
+  res.json({ kind: b.kind, started_at: b.started_at, elapsed_sec: elapsedSec, over_limit: elapsedSec >= 3600 });
+}));
 // Naume Bot AI: answers questions using Hybrid RAG (live CRM SQL retrieval + tenant Knowledge Base chunks)
 enc.post("/chat", wrap(async (req, res) => {
   const t = req.user.tid;

@@ -71,6 +71,55 @@ export async function withAdvisoryLock(lockKey, fn) {
   }
 }
 
+/** Alert employee and tenant managers when an open break lasts over 1 hour. */
+export async function checkOverlongBreaks(onlyUserId = null) {
+  const params = [];
+  const userClause = onlyUserId ? (params.push(onlyUserId), ` AND user_id=$${params.length}`) : "";
+  const claimed = await rows(
+    `UPDATE work_activity_segments
+     SET alert_1h_sent = true
+     WHERE state = 'on_break'
+       AND ended_at IS NULL
+       AND NOT COALESCE(alert_1h_sent, false)
+       AND started_at <= now() - interval '60 minutes'${userClause}
+     RETURNING id, tenant_id, user_id, break_kind, started_at`,
+    params
+  );
+
+  for (const seg of claimed) {
+    const u = await one("SELECT full_name FROM users WHERE id=$1", [seg.user_id]);
+    const label = seg.break_kind ? `${seg.break_kind} break` : "break";
+    const name = u?.full_name || "Team member";
+
+    await q(
+      "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/overview')",
+      [
+        seg.tenant_id,
+        seg.user_id,
+        "Break exceeded 1 hour",
+        `You have been on a ${label} for over 60 minutes. Click End break when you resume.`,
+      ]
+    ).catch(() => {});
+
+    const managers = await rows(
+      "SELECT id FROM users WHERE tenant_id=$1 AND is_active AND role IN ('admin','sub_admin','manager') AND id<>$2",
+      [seg.tenant_id, seg.user_id]
+    );
+    for (const mgr of managers) {
+      await q(
+        "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/reports?tab=work-activity')",
+        [
+          seg.tenant_id,
+          mgr.id,
+          `Long break alert: ${name}`,
+          `${name} has been on a ${label} for over 1 hour.`,
+        ]
+      ).catch(() => {});
+    }
+  }
+  return claimed.length;
+}
+
 /** Create due callback/task notifications for all tenants without duplicating alerts. */
 export async function scanDueReminders() {
   const due = await rows(
@@ -213,6 +262,7 @@ export async function startInProcessScheduler() {
         await scanDueReminders();
         await scanInactiveLeads();
         await processScheduledBroadcasts();
+        await checkOverlongBreaks();
         await purgeExpiredTokens();
         await processRecordingRetention();
       });

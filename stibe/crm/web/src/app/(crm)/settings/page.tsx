@@ -92,7 +92,7 @@ function Integration({ provider, fields, note }: { provider: string; fields: [st
       {note && <p className="mb-3 text-sm text-muted">{note}</p>}
       {fields.map(([k, l]) => (
         <Field key={k} label={l}>
-          <input className="input" value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+          <input className="input" placeholder={`Enter ${l}`} value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
         </Field>
       ))}
       <Save onSave={() => api("/settings/integrations/" + provider, { method: "PUT", body: f })} />
@@ -532,7 +532,7 @@ function WA() {
       <label className="mb-2 block text-sm">
         <input type="checkbox" checked={!!ar.ai} onChange={(e) => setAr({ ...ar, ai: e.target.checked })} /> Use AI (message below becomes business instructions)
       </label>
-      <textarea className="input" rows={3} value={ar.message || ""} onChange={(e) => setAr({ ...ar, message: e.target.value })} />
+      <textarea className="input" rows={3} placeholder="Type auto-reply greeting or AI instructions (e.g. Answer course & fee questions concisely)..." value={ar.message || ""} onChange={(e) => setAr({ ...ar, message: e.target.value })} />
       <Save onSave={() => api("/settings/whatsapp/autoreply", { method: "PUT", body: ar })} />
     </>
   );
@@ -552,7 +552,7 @@ function General() {
         Workspace: {data.workspace} · Plan: {data.plan}
       </p>
       <Field label="Company name">
-        <input className="input" value={f.company_name || ""} onChange={(e) => setF({ ...f, company_name: e.target.value })} />
+        <input className="input" placeholder="e.g. Naume Academy" value={f.company_name || ""} onChange={(e) => setF({ ...f, company_name: e.target.value })} />
       </Field>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="Timezone">
@@ -825,6 +825,7 @@ function AndroidSyncPanel() {
             <input
               type="number"
               className="input text-xs"
+              placeholder="50"
               value={f.max_per_day_user ?? 50}
               onChange={(e) => setF({ ...f, max_per_day_user: Number(e.target.value) || 50 })}
             />
@@ -834,6 +835,7 @@ function AndroidSyncPanel() {
             <input
               type="number"
               className="input text-xs"
+              placeholder="100"
               value={f.max_per_day_device ?? 100}
               onChange={(e) => setF({ ...f, max_per_day_device: Number(e.target.value) || 100 })}
             />
@@ -843,6 +845,7 @@ function AndroidSyncPanel() {
             <input
               type="number"
               className="input text-xs"
+              placeholder="10"
               value={f.min_gap_seconds ?? 10}
               onChange={(e) => setF({ ...f, min_gap_seconds: Number(e.target.value) || 0 })}
             />
@@ -852,6 +855,7 @@ function AndroidSyncPanel() {
             <input
               type="number"
               className="input text-xs"
+              placeholder="30"
               value={f.recording_match_window_min ?? 30}
               onChange={(e) => setF({ ...f, recording_match_window_min: Number(e.target.value) || 30 })}
             />
@@ -1038,7 +1042,7 @@ function WorkAct() {
         ["away_after_sec", "Mark away after (seconds)"],
       ].map(([k, l]) => (
         <Field key={k} label={l}>
-          <input type="number" className="input max-w-48" value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: +e.target.value })} />
+          <input type="number" className="input max-w-48" placeholder={k === "idle_after_sec" ? "120" : "600"} value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: +e.target.value })} />
         </Field>
       ))}
       <Save onSave={() => api("/settings/work-activity", { method: "PUT", body: f })} />

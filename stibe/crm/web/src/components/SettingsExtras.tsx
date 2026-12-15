@@ -292,7 +292,7 @@ export function AutomationsPanel() {
         <span>Send inactivity alerts when open leads sit untouched</span>
       </label>
       <Field label="Inactive alert threshold (hours)">
-        <input type="number" className="input max-w-44" value={f.inactive_hours ?? 72} onChange={(e) => setF({ ...f, inactive_hours: Number(e.target.value) || 72 })} />
+        <input type="number" className="input max-w-44" placeholder="72" value={f.inactive_hours ?? 72} onChange={(e) => setF({ ...f, inactive_hours: Number(e.target.value) || 72 })} />
       </Field>
       <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-subtle/40 px-3 py-2 font-semibold">
         <input type="checkbox" checked={Boolean(f.auto_transcribe_calls)} onChange={(e) => setF({ ...f, auto_transcribe_calls: e.target.checked })} />
@@ -331,8 +331,8 @@ export function GoogleSyncPanel({ mode }: { mode: "sheets" | "calendar" }) {
   if (mode === "sheets") {
     return (
       <div className="space-y-3 text-xs">
-        <Field label="Google Sheet ID"><input className="input" value={f.sheet_id || ""} onChange={(e) => setF({ ...f, sheet_id: e.target.value })} /></Field>
-        <Field label="Service Account JSON"><textarea className="input font-mono" rows={4} value={f.service_account_json || ""} onChange={(e) => setF({ ...f, service_account_json: e.target.value })} /></Field>
+        <Field label="Google Sheet ID"><input className="input" placeholder="e.g. 1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms" value={f.sheet_id || ""} onChange={(e) => setF({ ...f, sheet_id: e.target.value })} /></Field>
+        <Field label="Service Account JSON"><textarea className="input font-mono" rows={4} placeholder='Paste Google Service Account JSON ({"type":"service_account",...})' value={f.service_account_json || ""} onChange={(e) => setF({ ...f, service_account_json: e.target.value })} /></Field>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-brand" onClick={() => api("/settings/integrations/google_sheets", { method: "PUT", body: f }).then(() => { playSound("save"); setMsg("Saved ✓"); })}>
             Save Credentials
@@ -363,7 +363,7 @@ export function GoogleSyncPanel({ mode }: { mode: "sheets" | "calendar" }) {
     <div className="space-y-3 text-xs">
       <p className="text-muted">Connect a Google Service Account JSON (or OAuth Client ID, Secret &amp; Refresh Token) for 2-way Calendar sync.</p>
       <Field label="Calendar ID (default: primary)"><input className="input" placeholder="primary" value={f.calendar_id || ""} onChange={(e) => setF({ ...f, calendar_id: e.target.value })} /></Field>
-      <Field label="Service Account JSON (optional if using OAuth)"><textarea className="input font-mono" rows={4} value={f.service_account_json || ""} onChange={(e) => setF({ ...f, service_account_json: e.target.value })} /></Field>
+      <Field label="Service Account JSON (optional if using OAuth)"><textarea className="input font-mono" rows={4} placeholder='Paste Google Service Account JSON ({"type":"service_account",...})' value={f.service_account_json || ""} onChange={(e) => setF({ ...f, service_account_json: e.target.value })} /></Field>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <input className="input" placeholder="OAuth Client ID (optional)" value={f.client_id || ""} onChange={(e) => setF({ ...f, client_id: e.target.value })} />
         <input className="input" placeholder="OAuth Client Secret" value={f.client_secret || ""} onChange={(e) => setF({ ...f, client_secret: e.target.value })} />
@@ -504,6 +504,7 @@ export function UsageRetentionPanel() {
               min={7}
               max={3650}
               className="input"
+              placeholder="90"
               value={days}
               onChange={(e) => setDays(Math.max(7, Math.min(3650, Number(e.target.value) || 90)))}
             />
@@ -514,6 +515,7 @@ export function UsageRetentionPanel() {
               min={1}
               max={30}
               className="input"
+              placeholder="7"
               value={notifyDays}
               onChange={(e) => setNotifyDays(Math.max(1, Math.min(30, Number(e.target.value) || 7)))}
             />

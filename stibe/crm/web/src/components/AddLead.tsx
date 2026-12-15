@@ -29,7 +29,7 @@ export default function AddLead({ open, onClose, onDone }: { open: boolean; onCl
     <Modal open={open} onClose={onClose} title="Create New Lead">
       <ErrorBox msg={err} />
       <Field label="Full name *">
-        <input className="input" value={f.name || ""} onChange={set("name")} />
+        <input className="input" placeholder="e.g. Aarav Nair" value={f.name || ""} onChange={set("name")} />
       </Field>
       {dups.length > 0 && (
         <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50/70 p-2.5 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
@@ -47,16 +47,16 @@ export default function AddLead({ open, onClose, onDone }: { open: boolean; onCl
       )}
       <div className="grid grid-cols-2 gap-3">
         <Field label="Phone">
-          <input className="input" value={f.phone || ""} onChange={set("phone")} />
+          <input className="input" placeholder="+91 98765 43210" value={f.phone || ""} onChange={set("phone")} />
         </Field>
         <Field label="Email">
-          <input className="input" value={f.email || ""} onChange={set("email")} />
+          <input className="input" placeholder="lead@example.com" value={f.email || ""} onChange={set("email")} />
         </Field>
         <Field label="Board">
-          <input className="input" value={f.board || ""} onChange={set("board")} />
+          <input className="input" placeholder="e.g. CBSE / ICSE / State" value={f.board || ""} onChange={set("board")} />
         </Field>
         <Field label="Class">
-          <input className="input" value={f.class_grade || ""} onChange={set("class_grade")} />
+          <input className="input" placeholder="e.g. 10th / Plus Two" value={f.class_grade || ""} onChange={set("class_grade")} />
         </Field>
         <Field label="Priority">
           <select className="input" value={f.priority} onChange={set("priority")}>

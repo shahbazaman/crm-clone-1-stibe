@@ -212,24 +212,90 @@ function R() {
       {t === "work-activity" &&
         wa.data && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Kpi dark label="Online now" value={wa.data.online.length} hint={wa.data.online.map((o: any) => o.full_name).join(", ")} />
-              <Kpi label="Active" value={dur(wa.data.totals.active)} />
-              <Kpi label="Idle / Away" value={`${dur(wa.data.totals.idle)} / ${dur(wa.data.totals.away)}`} />
-              <Kpi label="Tab switches" value={wa.data.totals.tabs} />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <Kpi
+                dark
+                label="Online now"
+                value={wa.data.online?.length || 0}
+                hint={(wa.data.online || []).map((o: any) => `${o.full_name}${o.break_kind ? ` (${o.break_kind} break)` : ""}`).join(", ")}
+              />
+              <Kpi label="Active Time" value={dur(wa.data.totals?.active || 0)} />
+              <Kpi label="Break Time" value={dur(wa.data.totals?.breaks || 0)} />
+              <Kpi label="Idle / Away" value={`${dur(wa.data.totals?.idle || 0)} / ${dur(wa.data.totals?.away || 0)}`} />
+              <Kpi
+                label="Over-1h Breaks"
+                value={(wa.data.breaks || []).filter((b: any) => b.over_1h).length}
+                hint={`${wa.data.totals?.tabs || 0} tab switches`}
+              />
             </div>
-            <Table
-              cols={["Day", "Member", "Active", "Idle", "Away", "Tab switches"]}
-              empty="No work-activity data yet."
-              rows={wa.data.daily.map((d: any) => [
-                new Date(d.day).toLocaleDateString("en-IN"),
-                d.full_name,
-                dur(d.active_sec),
-                dur(d.idle_sec),
-                dur(d.away_sec),
-                d.tab_switches,
-              ])}
-            />
+
+            <Card title="Employee Time, Breaks &amp; Performance">
+              <Table
+                cols={["Member", "Role", "Status", "Active", "Break", "Idle / Away", "Leads", "Calls (Conn.)", "Talk", "Won", "WA Sent", "AI Score"]}
+                empty="No active team members."
+                rows={(wa.data.teamPerformance || []).map((u: any) => [
+                  <b key="n">{u.full_name}</b>,
+                  <span key="r" className="capitalize text-muted">{String(u.role || "").replace("_", " ")}</span>,
+                  u.current_break_kind ? (
+                    <span key="st" className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold capitalize text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                      On {u.current_break_kind} break
+                    </span>
+                  ) : u.current_state ? (
+                    <span key="st" className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold capitalize text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                      {u.current_state}
+                    </span>
+                  ) : (
+                    <span key="st" className="text-xs text-muted">Offline</span>
+                  ),
+                  dur(u.active_sec || 0),
+                  dur(u.break_sec || 0),
+                  `${dur(u.idle_sec || 0)} / ${dur(u.away_sec || 0)}`,
+                  u.leads ?? 0,
+                  `${u.calls ?? 0} (${u.connected ?? 0})`,
+                  dur(u.talk_sec || 0),
+                  u.won ?? 0,
+                  u.wa_sent ?? 0,
+                  u.ai_score != null ? `${u.ai_score}` : "—",
+                ])}
+              />
+            </Card>
+
+            <Card title="Break Log (Food · Break · Other)">
+              <Table
+                cols={["Member", "Break Type", "Started", "Ended", "Duration", "Alert"]}
+                empty="No breaks logged in this period."
+                rows={(wa.data.breaks || []).map((b: any) => [
+                  b.full_name,
+                  <span key="bk" className="chip capitalize text-[11px]">{b.break_kind || "break"}</span>,
+                  fdate(b.started_at),
+                  b.ended_at ? fdate(b.ended_at) : <span key="on" className="font-semibold text-amber-600">Ongoing</span>,
+                  dur(b.duration_sec || 0),
+                  b.over_1h ? (
+                    <span key="ov" className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-950/50 dark:text-red-300">
+                      &gt; 1 hour
+                    </span>
+                  ) : (
+                    "—"
+                  ),
+                ])}
+              />
+            </Card>
+
+            <Card title="Daily Time Breakdown">
+              <Table
+                cols={["Day", "Member", "Active", "Break", "Idle", "Away", "Tab switches"]}
+                empty="No work-activity data yet."
+                rows={(wa.data.daily || []).map((d: any) => [
+                  new Date(d.day).toLocaleDateString("en-IN"),
+                  d.full_name,
+                  dur(d.active_sec || 0),
+                  dur(d.break_sec || 0),
+                  dur(d.idle_sec || 0),
+                  dur(d.away_sec || 0),
+                  d.tab_switches ?? 0,
+                ])}
+              />
+            </Card>
           </div>
         )}
 

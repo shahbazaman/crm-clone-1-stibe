@@ -108,8 +108,8 @@ CREATE TABLE IF NOT EXISTS audit_log (id uuid PRIMARY KEY DEFAULT gen_random_uui
 CREATE INDEX IF NOT EXISTS audit_t ON audit_log (tenant_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, user_id uuid, title text, body text, link text, read_at timestamptz, created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS work_activity_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, user_id uuid, started_at timestamptz DEFAULT now(), last_heartbeat_at timestamptz DEFAULT now(), state text DEFAULT 'active', ended_at timestamptz);
-CREATE TABLE IF NOT EXISTS work_activity_segments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, user_id uuid, state text, started_at timestamptz, ended_at timestamptz, break_kind text);
-CREATE TABLE IF NOT EXISTS work_activity_daily (tenant_id uuid, user_id uuid, day date, active_sec int DEFAULT 0, idle_sec int DEFAULT 0, away_sec int DEFAULT 0, tab_switches int DEFAULT 0, PRIMARY KEY (tenant_id, user_id, day));
+CREATE TABLE IF NOT EXISTS work_activity_segments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, user_id uuid, state text, started_at timestamptz, ended_at timestamptz, break_kind text, alert_1h_sent boolean DEFAULT false);
+CREATE TABLE IF NOT EXISTS work_activity_daily (tenant_id uuid, user_id uuid, day date, active_sec int DEFAULT 0, idle_sec int DEFAULT 0, break_sec int DEFAULT 0, away_sec int DEFAULT 0, tab_switches int DEFAULT 0, PRIMARY KEY (tenant_id, user_id, day));
 CREATE TABLE IF NOT EXISTS sync_history (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, kind text, status text, detail jsonb, created_at timestamptz DEFAULT now());
 
 -- ===== integrations =====

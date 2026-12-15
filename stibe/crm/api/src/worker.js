@@ -5,7 +5,7 @@ import { sendTemplate } from "./integrations/whatsapp.js";
 import { ai } from "./integrations/ai.js";
 import { decrypt } from "./crypto.js";
 import { invalidateTenantCache } from "./redis.js";
-import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot, purgeExpiredTokens, withAdvisoryLock } from "./scheduler.js";
+import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot, checkOverlongBreaks, purgeExpiredTokens, withAdvisoryLock } from "./scheduler.js";
 import { autoTranscribeAndScoreCall } from "./routes/calls.js";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
@@ -83,9 +83,10 @@ const reminderWorker = new Worker(
       const alerted = await scanDueReminders();
       const nudged = await scanInactiveLeads();
       const broadcasts = await processScheduledBroadcasts();
+      const longBreaks = await checkOverlongBreaks();
       const autopilot = await runAdsAutopilot();
       const purgedTokens = await purgeExpiredTokens();
-      return { alerted, nudged, broadcasts, autopilot: autopilot.length, purgedTokens };
+      return { alerted, nudged, broadcasts, longBreaks, autopilot: autopilot.length, purgedTokens };
     });
     return out || { skipped: "lock_held" };
   },

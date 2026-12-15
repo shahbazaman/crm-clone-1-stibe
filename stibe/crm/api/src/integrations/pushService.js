@@ -1,4 +1,5 @@
-import admin from "firebase-admin";
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getMessaging as getFirebaseMessaging } from "firebase-admin/messaging";
 
 let app = null;
 
@@ -20,6 +21,19 @@ export function validatePushEnv() {
   }
 }
 
+export function parseFirebaseServiceAccount(raw) {
+  let credObj;
+  try {
+    credObj = JSON.parse(raw);
+  } catch {
+    throw Object.assign(new Error("Invalid Firebase service account configuration"), { status: 500 });
+  }
+  if (credObj && typeof credObj.private_key === "string" && credObj.private_key.includes("\\n")) {
+    credObj.private_key = credObj.private_key.replace(/\\n/g, "\n");
+  }
+  return credObj;
+}
+
 function getMessaging() {
   if (!app) {
     const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -27,20 +41,16 @@ function getMessaging() {
     if (!raw || !projectId) {
       throw Object.assign(new Error("Push service is not configured on the server"), { status: 503 });
     }
-    let credObj;
-    try {
-      credObj = JSON.parse(raw);
-    } catch {
-      throw Object.assign(new Error("Invalid Firebase service account configuration"), { status: 500 });
-    }
-    app = admin.apps.length
-      ? admin.app()
-      : admin.initializeApp({
-          credential: admin.credential.cert(credObj),
+    const credObj = parseFirebaseServiceAccount(raw);
+    const apps = getApps();
+    app = apps.length
+      ? apps[0]
+      : initializeApp({
+          credential: cert(credObj),
           projectId,
         });
   }
-  return admin.messaging(app);
+  return getFirebaseMessaging(app);
 }
 
 function isUnregisteredError(err) {

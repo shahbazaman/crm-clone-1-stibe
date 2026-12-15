@@ -6,7 +6,7 @@ import { app } from "../src/index.js";
 import { pool } from "../src/db.js";
 import { encrypt, decrypt } from "../src/crypto.js";
 import { assertJwtSecret, invalidateTenantAuthCache } from "../src/auth.js";
-import { parseFirebaseServiceAccount } from "../src/integrations/pushService.js";
+import { parseFirebaseServiceAccount, buildDialPushMessage } from "../src/integrations/pushService.js";
 const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
 const call = async (m, p, b, raw) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j }; };
@@ -226,6 +226,8 @@ r = await call("POST", A + "/whatsapp/upload-media", { filename: "xss.html", con
 const hdrRes = await fetch(base + "/health"); ok("API security headers set", hdrRes.headers.get("x-content-type-options") === "nosniff" && hdrRes.headers.get("x-frame-options") === "DENY", hdrRes.status);
 const saParsed = parseFirebaseServiceAccount('{"project_id":"demo","private_key":"a\\\\nb"}');
 ok("firebase service account parses escaped newlines safely", saParsed.private_key === "a\nb", saParsed);
+const dialMsg = buildDialPushMessage({ commandId: "cmd-1", fcmToken: "tok-1" });
+ok("dial push message uses integer ms ttl (60000) and dial payload", dialMsg.android.ttl === 60000 && dialMsg.data.type === "dial" && dialMsg.data.commandId === "cmd-1", dialMsg);
 
 // Work break tracking + 1h overlong break alert + unified team time/performance report
 r = await call("POST", A + "/work/break", { kind: "food" });

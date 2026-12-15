@@ -73,6 +73,20 @@ function isTransientError(err) {
   ].includes(code);
 }
 
+export function buildDialPushMessage({ commandId, fcmToken }) {
+  return {
+    token: fcmToken,
+    data: {
+      type: "dial",
+      commandId: String(commandId),
+    },
+    android: {
+      priority: "high",
+      ttl: 60_000,
+    },
+  };
+}
+
 /**
  * Send a data-only high-priority FCM push containing ONLY { type: "dial", commandId }.
  * Never sends phone numbers or sensitive metadata through FCM.
@@ -87,17 +101,7 @@ export async function sendDialPush({ commandId, fcmToken }) {
     return { ok: false, unregistered: true, reason: "Phone not reachable" };
   }
 
-  const message = {
-    token: fcmToken,
-    data: {
-      type: "dial",
-      commandId: String(commandId),
-    },
-    android: {
-      priority: "high",
-      ttl: "60s",
-    },
-  };
+  const message = buildDialPushMessage({ commandId, fcmToken });
 
   const messaging = getMessaging();
   for (let attempt = 0; attempt < 2; attempt++) {

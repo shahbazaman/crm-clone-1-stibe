@@ -22,10 +22,10 @@ const ALLOWED_WA_MEDIA_MIME = new Set([
   "video/mp4",
 ]);
 r.post("/upload-media", wrap(async (req, res) => {
-  if (!isR2Configured()) throw bad("Object storage is not configured (set AWS_* or R2_* env vars)", 412);
   const { filename = "brochure.pdf", content_type = "application/pdf" } = req.body || {};
   const mime = String(content_type).split(";")[0].trim().toLowerCase();
   if (!ALLOWED_WA_MEDIA_MIME.has(mime)) throw bad("Unsupported media content_type (allowed: PDF, JPG/PNG/WebP, MP3/M4A/OGG/AAC, MP4)", 400);
+  if (!isR2Configured()) throw bad("Object storage is not configured (set AWS_* or R2_* env vars)", 412);
   res.status(201).json(await createUploadPresignedUrl({ tenantId: req.user.tid, filename, contentType: mime }));
 }));
 r.post("/send-media", wrap(async (req, res) => {

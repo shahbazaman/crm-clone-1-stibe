@@ -51,20 +51,51 @@ r.get("/marketing", wrap(async (req, res) => { const [a, b] = range(req); const 
 r.get("/sales", wrap(async (req, res) => { const [a, b] = range(req); const t = req.user.tid; const span = b - a; const pa = new Date(a - span);
   const data = await cacheWrap(t, `sales:${a.toISOString()}:${b.toISOString()}`, 25, async () => {
   const m = async (f, t2) => one(`SELECT (SELECT count(*)::int FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND created_at>=$2 AND created_at<$3) leads,(SELECT count(DISTINCT wa_number)::int FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' AND created_at>=$2 AND created_at<$3) chats,(SELECT count(*)::int FROM exotel_call_logs WHERE tenant_id=$1 AND started_at>=$2 AND started_at<$3) calls,(SELECT count(*)::int FROM fee_admission_records WHERE tenant_id=$1 AND admission_date>=$2::date AND admission_date<$3::date) admissions,(SELECT COALESCE(sum(paid),0)::float FROM fee_admission_records WHERE tenant_id=$1 AND admission_date>=$2::date AND admission_date<$3::date) revenue`, [t, f, t2]);
-  const cur = await m(a, b), prev = await m(pa, a);
-  const hot = (await one("SELECT count(*)::int n FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND priority IN ('high','urgent')", [t])).n;
-  const overdue = (await one("SELECT count(*)::int n FROM reminders WHERE tenant_id=$1 AND status='pending' AND due_at<now()", [t])).n;
-  const inactive = (await one("SELECT count(*)::int n FROM leads l "+SC+" WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND NOT COALESCE(s.is_won,false) AND NOT COALESCE(s.is_lost,false) AND COALESCE(l.last_activity_at,l.created_at)<now()-interval '72 hours'", [t])).n;
-  const waUn = (await one("SELECT count(DISTINCT wa_number)::int n FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' AND NOT is_read", [t])).n;
-  const alerts = await rows("SELECT l.id,l.name,r.due_at FROM reminders r JOIN leads l ON l.id=r.lead_id WHERE r.tenant_id=$1 AND r.status='pending' AND r.due_at<now() ORDER BY r.due_at DESC LIMIT 5", [t]);
-  const fn = await one(`SELECT count(*)::int created, count(*) FILTER (WHERE l.stage<>'new_inquiry')::int contacted, count(*) FILTER (WHERE l.stage IN ('demo_registered','demo_scheduled','demo_success'))::int demo, count(*) FILTER (WHERE s.is_won)::int converted FROM leads l ${SC} WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND l.created_at>=$2 AND l.created_at<$3`, [t, a, b]);
-  const trend = await rows(`SELECT d::date AS day,
-    (SELECT count(*)::int FROM leads l WHERE l.tenant_id=$1 AND l.created_at::date=d::date AND l.deleted_at IS NULL) leads,
-    (SELECT count(DISTINCT wa_number)::int FROM whatsapp_messages w WHERE w.tenant_id=$1 AND w.created_at::date=d::date) chats,
-    (SELECT count(*)::int FROM exotel_call_logs c WHERE c.tenant_id=$1 AND c.started_at::date=d::date) calls,
-    (SELECT count(*)::int FROM leads l ${SC} WHERE l.tenant_id=$1 AND s.is_won AND l.converted_at::date=d::date) conversions,
-    (SELECT COALESCE(sum(paid),0)::float FROM fee_admission_records f WHERE f.tenant_id=$1 AND f.admission_date=d::date) revenue
-    FROM generate_series($2::date, GREATEST($2::date, ($3::date - 1)), '1 day'::interval) d`, [t, a, b]);
+  const [cur, prev, hotRow, overdueRow, inactiveRow, waUnRow, alerts, fn, trend] = await Promise.all([
+    m(a, b),
+    m(pa, a),
+    one("SELECT count(*)::int n FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND priority IN ('high','urgent')", [t]),
+    one("SELECT count(*)::int n FROM reminders WHERE tenant_id=$1 AND status='pending' AND due_at<now()", [t]),
+    one("SELECT count(*)::int n FROM leads l " + SC + " WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND NOT COALESCE(s.is_won,false) AND NOT COALESCE(s.is_lost,false) AND COALESCE(l.last_activity_at,l.created_at)<now()-interval '72 hours'", [t]),
+    one("SELECT count(DISTINCT wa_number)::int n FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' AND NOT is_read", [t]),
+    rows("SELECT l.id,l.name,r.due_at FROM reminders r JOIN leads l ON l.id=r.lead_id WHERE r.tenant_id=$1 AND r.status='pending' AND r.due_at<now() ORDER BY r.due_at DESC LIMIT 5", [t]),
+    one(`SELECT count(*)::int created, count(*) FILTER (WHERE l.stage<>'new_inquiry')::int contacted, count(*) FILTER (WHERE l.stage IN ('demo_registered','demo_scheduled','demo_success'))::int demo, count(*) FILTER (WHERE s.is_won)::int converted FROM leads l ${SC} WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND l.created_at>=$2 AND l.created_at<$3`, [t, a, b]),
+    rows(`WITH days AS (
+      SELECT d::date AS day FROM generate_series($2::date, GREATEST($2::date, ($3::date - 1)), '1 day'::interval) d
+    ),
+    l_agg AS (
+      SELECT created_at::date AS day, count(*)::int AS n FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND created_at>=$2 AND created_at<$3 GROUP BY 1
+    ),
+    w_agg AS (
+      SELECT created_at::date AS day, count(DISTINCT wa_number)::int AS n FROM whatsapp_messages WHERE tenant_id=$1 AND created_at>=$2 AND created_at<$3 GROUP BY 1
+    ),
+    c_agg AS (
+      SELECT started_at::date AS day, count(*)::int AS n FROM exotel_call_logs WHERE tenant_id=$1 AND started_at>=$2 AND started_at<$3 GROUP BY 1
+    ),
+    conv_agg AS (
+      SELECT l.converted_at::date AS day, count(*)::int AS n FROM leads l ${SC} WHERE l.tenant_id=$1 AND s.is_won AND l.converted_at>=$2 AND l.converted_at<$3 GROUP BY 1
+    ),
+    r_agg AS (
+      SELECT admission_date AS day, COALESCE(sum(paid),0)::float AS rev FROM fee_admission_records WHERE tenant_id=$1 AND admission_date>=$2::date AND admission_date<$3::date GROUP BY 1
+    )
+    SELECT days.day,
+      COALESCE(l_agg.n,0) AS leads,
+      COALESCE(w_agg.n,0) AS chats,
+      COALESCE(c_agg.n,0) AS calls,
+      COALESCE(conv_agg.n,0) AS conversions,
+      COALESCE(r_agg.rev,0)::float AS revenue
+    FROM days
+    LEFT JOIN l_agg USING (day)
+    LEFT JOIN w_agg USING (day)
+    LEFT JOIN c_agg USING (day)
+    LEFT JOIN conv_agg USING (day)
+    LEFT JOIN r_agg USING (day)
+    ORDER BY days.day`, [t, a, b]),
+  ]);
+  const hot = hotRow.n;
+  const overdue = overdueRow.n;
+  const inactive = inactiveRow.n;
+  const waUn = waUnRow.n;
   const channels = await rows(`SELECT l.source, count(*)::int leads,
     count(DISTINCT w.wa_number)::int chats,
     count(*) FILTER (WHERE s.is_won)::int conv

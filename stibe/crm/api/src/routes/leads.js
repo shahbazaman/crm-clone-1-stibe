@@ -23,7 +23,10 @@ r.get("/", wrap(async (req, res) => {
   const limIdx = p.length + 1;
   const offIdx = p.length + 2;
   const data = await rows(
-    `SELECT l.*, u.full_name assignee_name, s.label stage_label, s.color stage_color
+    `SELECT l.id, l.tenant_id, l.name, l.phone, l.email, l.company, l.source, l.stage, l.priority,
+            l.assigned_to, l.campaign, l.ad_set, l.city, l.state, l.board, l.class_grade, l.tags,
+            l.score, l.routed_from, l.converted_at, l.last_activity_at, l.created_at, l.updated_at,
+            u.full_name assignee_name, s.label stage_label, s.color stage_color
      FROM leads l
      LEFT JOIN users u ON u.id=l.assigned_to
      LEFT JOIN pipeline_stages s ON s.tenant_id=l.tenant_id AND s.slug=l.stage

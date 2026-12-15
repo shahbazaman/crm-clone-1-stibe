@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import { app } from "../src/index.js";
 import { pool } from "../src/db.js";
 import { encrypt, decrypt } from "../src/crypto.js";
-import { assertJwtSecret } from "../src/auth.js";
+import { assertJwtSecret, invalidateTenantAuthCache } from "../src/auth.js";
 const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
 const call = async (m, p, b, raw) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j }; };
@@ -208,16 +208,21 @@ ok("tenant isolation: A cannot note B lead → 404", r.s === 404, r.s);
 r = await call("POST", A + "/leads/duplicates/merge", { primary: bLead.id, duplicates: [id] });
 ok("tenant isolation: A cannot merge into B lead → 404", r.s === 404, r.s);
 
-// Suspended tenant blocks existing valid JWT immediately
-await pool.query("UPDATE tenants SET status='suspended' WHERE slug=$1", [slugB]);
+// Suspended tenant blocks existing valid JWT immediately (invalidate local 5s burst cache after direct SQL update)
+const suspendedTenantId = (await pool.query("UPDATE tenants SET status='suspended' WHERE slug=$1 RETURNING id", [slugB])).rows[0].id;
+invalidateTenantAuthCache(suspendedTenantId);
 tok = tokB;
 r = await call("GET", A + "/leads");
 ok("suspended tenant blocks active JWT → 403", r.s === 403, r.j);
 await pool.query("UPDATE tenants SET status='active' WHERE slug=$1", [slugB]);
+invalidateTenantAuthCache(suspendedTenantId);
 tok = savedTok;
 
 r = await call("GET", A + "/settings/usage"); ok("usage & retention endpoint returns defaults", r.s === 200 && r.j.today && r.j.limits?.hard_calls_day > 0 && r.j.retention?.recording_retention_days === 90, r.j);
 r = await call("PUT", A + "/settings/retention", { recording_retention_days: 90, opt_in_purge: true, notify_days_before: 7 }); ok("save opt-in retention policy", r.s === 200 && r.j.opt_in_purge === true && r.j.notify_days_before === 7, r.j);
+r = await call("GET", A + "/dashboards/sales?range=7d"); ok("sales dashboard CTE trend works", r.s === 200 && Array.isArray(r.j.trend) && r.j.trend.length >= 1, r.j);
+r = await call("POST", A + "/whatsapp/upload-media", { filename: "xss.html", content_type: "text/html" }); ok("whatsapp upload-media blocks text/html → 400", r.s === 400, r.j);
+const hdrRes = await fetch(base + "/health"); ok("API security headers set", hdrRes.headers.get("x-content-type-options") === "nosniff" && hdrRes.headers.get("x-frame-options") === "DENY", hdrRes.status);
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
 r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);

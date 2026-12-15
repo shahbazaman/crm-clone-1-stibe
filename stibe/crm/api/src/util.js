@@ -12,11 +12,87 @@ export async function logActivity(tid, leadId, uid, type, title, body, meta = {}
   if (leadId) await q("UPDATE leads SET last_activity_at=now() WHERE id=$1", [leadId]);
   await invalidateTenantCache(tid);
 }
-export async function getIntegration(tid, provider) { const r = await one("SELECT config_enc FROM tenant_integrations WHERE tenant_id=$1 AND provider=$2", [tid, provider]); return r ? decrypt(r.config_enc) : {}; }
-export async function setIntegration(tid, provider, cfg) { await q("INSERT INTO tenant_integrations(tenant_id,provider,config_enc) VALUES($1,$2,$3) ON CONFLICT (tenant_id,provider) DO UPDATE SET config_enc=$3, updated_at=now()", [tid, provider, encrypt(cfg)]); }
-export async function platform(key) { const r = await one("SELECT value FROM platform_settings WHERE key=$1", [key]); return r ? (r.value.enc ? decrypt(r.value.enc) : r.value) : {}; }
-export async function getSetting(tid, key, dflt = {}) { const r = await one("SELECT value FROM tenant_settings WHERE tenant_id=$1 AND key=$2", [tid, key]); return r ? r.value : dflt; }
-export async function setSetting(tid, key, value) { await q("INSERT INTO tenant_settings(tenant_id,key,value) VALUES($1,$2,$3) ON CONFLICT (tenant_id,key) DO UPDATE SET value=$3, updated_at=now()", [tid, key, JSON.stringify(value)]); }
+const LRU_TTL_MS = 30_000;
+const LRU_MAX = 500;
+const cfgCache = new Map();
+
+function lruGet(key) {
+  const hit = cfgCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() > hit.exp) {
+    cfgCache.delete(key);
+    return undefined;
+  }
+  cfgCache.delete(key);
+  cfgCache.set(key, hit);
+  return structuredClone(hit.val);
+}
+
+function lruSet(key, val) {
+  if (cfgCache.has(key)) cfgCache.delete(key);
+  while (cfgCache.size >= LRU_MAX) {
+    const oldest = cfgCache.keys().next().value;
+    if (oldest === undefined) break;
+    cfgCache.delete(oldest);
+  }
+  cfgCache.set(key, { val: structuredClone(val), exp: Date.now() + LRU_TTL_MS });
+}
+
+export function invalidateConfigCache(key) {
+  if (key) cfgCache.delete(key);
+}
+
+export async function getIntegration(tid, provider) {
+  const ck = `int:${tid}:${provider}`;
+  const hit = lruGet(ck);
+  if (hit !== undefined) return hit;
+  const r = await one("SELECT config_enc FROM tenant_integrations WHERE tenant_id=$1 AND provider=$2", [tid, provider]);
+  const val = r ? decrypt(r.config_enc) : {};
+  lruSet(ck, val);
+  return val;
+}
+export async function setIntegration(tid, provider, cfg) {
+  await q(
+    "INSERT INTO tenant_integrations(tenant_id,provider,config_enc) VALUES($1,$2,$3) ON CONFLICT (tenant_id,provider) DO UPDATE SET config_enc=$3, updated_at=now()",
+    [tid, provider, encrypt(cfg)]
+  );
+  cfgCache.delete(`int:${tid}:${provider}`);
+}
+export async function platform(key) {
+  const ck = `plat:${key}`;
+  const hit = lruGet(ck);
+  if (hit !== undefined) return hit;
+  const r = await one("SELECT value FROM platform_settings WHERE key=$1", [key]);
+  const val = r ? (r.value.enc ? decrypt(r.value.enc) : r.value) : {};
+  lruSet(ck, val);
+  return val;
+}
+export async function getSetting(tid, key, dflt = {}) {
+  const ck = `set:${tid}:${key}`;
+  const hit = lruGet(ck);
+  if (hit !== undefined) return hit === null ? dflt : hit;
+  const r = await one("SELECT value FROM tenant_settings WHERE tenant_id=$1 AND key=$2", [tid, key]);
+  lruSet(ck, r ? r.value : null);
+  return r ? structuredClone(r.value) : dflt;
+}
+export async function setSetting(tid, key, value) {
+  await q(
+    "INSERT INTO tenant_settings(tenant_id,key,value) VALUES($1,$2,$3) ON CONFLICT (tenant_id,key) DO UPDATE SET value=$3, updated_at=now()",
+    [tid, key, JSON.stringify(value)]
+  );
+  cfgCache.delete(`set:${tid}:${key}`);
+}
+export async function getStages(tid) {
+  const ck = `stages:${tid}`;
+  const hit = lruGet(ck);
+  if (hit !== undefined) return hit;
+  const list = await rows("SELECT * FROM pipeline_stages WHERE tenant_id=$1 ORDER BY position", [tid]);
+  lruSet(ck, list);
+  return list;
+}
+export function invalidateStages(tid) {
+  cfgCache.delete(`stages:${tid}`);
+}
 export const mask = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, /key|secret|token|password/i.test(k) && v ? "••••••" : v]));
 export function range(req) { // ?from=YYYY-MM-DD&to=YYYY-MM-DD (IST day bounds) or ?range=today|yesterday|7d|30d|90d|month|all
   const { from, to, range: r } = req.query; const now = new Date(); const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());

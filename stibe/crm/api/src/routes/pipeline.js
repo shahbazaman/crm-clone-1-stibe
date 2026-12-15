@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { rows, one, wrap } from "../util.js";
+import { rows, one, wrap, getStages } from "../util.js";
 import { isManager } from "../auth.js";
 
 const r = Router();
@@ -9,7 +9,7 @@ r.get(
   wrap(async (req, res) => {
     const own = isManager(req.user) ? "" : " AND l.assigned_to=$2";
     const p = isManager(req.user) ? [req.user.tid] : [req.user.tid, req.user.uid];
-    const stages = await rows("SELECT * FROM pipeline_stages WHERE tenant_id=$1 ORDER BY position", [req.user.tid]);
+    const stages = await getStages(req.user.tid);
     const s = req.query.q ? ` AND (l.name ILIKE $${p.length + 1} OR l.phone ILIKE $${p.length + 1})` : "";
     if (s) p.push(`%${req.query.q}%`);
 

@@ -581,7 +581,7 @@ function General() {
         />
         <PasswordInput
           wrapperClassName="w-full sm:max-w-48"
-          placeholder="New (8+)"
+          placeholder="New (10+)"
           value={pw.next}
           onChange={(e) => setPw({ ...pw, next: e.target.value })}
         />

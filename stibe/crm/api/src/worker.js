@@ -4,7 +4,7 @@ import { sendTemplate } from "./integrations/whatsapp.js";
 import { ai } from "./integrations/ai.js";
 import { decrypt } from "./crypto.js";
 import { invalidateTenantCache } from "./redis.js";
-import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot } from "./scheduler.js";
+import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot, purgeExpiredTokens, withAdvisoryLock } from "./scheduler.js";
 import { autoTranscribeAndScoreCall } from "./routes/calls.js";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
@@ -76,11 +76,15 @@ const metaWorker = new Worker(
 const reminderWorker = new Worker(
   "reminder-alerts",
   async () => {
-    const alerted = await scanDueReminders();
-    const nudged = await scanInactiveLeads();
-    const broadcasts = await processScheduledBroadcasts();
-    const autopilot = await runAdsAutopilot();
-    return { alerted, nudged, broadcasts, autopilot: autopilot.length };
+    const out = await withAdvisoryLock(7104201, async () => {
+      const alerted = await scanDueReminders();
+      const nudged = await scanInactiveLeads();
+      const broadcasts = await processScheduledBroadcasts();
+      const autopilot = await runAdsAutopilot();
+      const purgedTokens = await purgeExpiredTokens();
+      return { alerted, nudged, broadcasts, autopilot: autopilot.length, purgedTokens };
+    });
+    return out || { skipped: "lock_held" };
   },
   { connection, concurrency: 1 }
 );

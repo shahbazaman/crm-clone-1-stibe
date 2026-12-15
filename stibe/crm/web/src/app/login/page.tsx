@@ -19,8 +19,8 @@ export default function Login() {
     setBusy(true);
     setErr("");
     try {
-      const r = await api("/auth/login", { method: "POST", body: { email, password: pw } });
-      localStorage.setItem("stibe_token", r.token);
+      await api("/auth/login", { method: "POST", body: { email, password: pw } });
+      localStorage.removeItem("stibe_token");
       router.push("/overview");
     } catch (x: any) {
       setErr(x.message);
@@ -104,6 +104,12 @@ export default function Login() {
             <button disabled={busy} className="btn btn-primary w-full justify-center py-2.5 text-sm">
               {busy ? "Signing in…" : "Sign In"}
             </button>
+            <div className="mt-4 text-center text-xs text-muted">
+              New to Naume CRM?{" "}
+              <Link href="/pricing" className="font-semibold text-brand hover:underline">
+                View pricing plans →
+              </Link>
+            </div>
             <div className="mt-5 md:hidden">
               <InstallAppButton appName="Naume CRM" />
             </div>

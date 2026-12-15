@@ -1,5 +1,13 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText, sendMedia } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { retrieveKnowledgeBase } from "../rag.js"; import { routeLeadToCounselor } from "../routing.js"; import { recomputeLeadScore } from "../scoring.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting, getIntegration } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText, sendMedia } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { retrieveKnowledgeBase } from "../rag.js"; import { routeLeadToCounselor } from "../routing.js"; import { recomputeLeadScore } from "../scoring.js";
 const r = Router();
+
+function verifyMetaSignature(req) {
+  const secret = process.env.META_APP_SECRET;
+  if (!secret) return true;
+  const sig = String(req.headers["x-hub-signature-256"] || "").replace("sha256=", "");
+  const exp = crypto.createHmac("sha256", secret).update(req.rawBody || "").digest("hex");
+  return sig.length === exp.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(exp));
+}
 async function upsertLead(tid, { name, phone, email, source, extra = {} }) { phone = normPhone(phone); let l = phone && await one("SELECT * FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL ORDER BY created_at LIMIT 1", [tid, phone]);
   if (l) return { lead: l, created: false };
   l = await one("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,ad_set,form_name,custom_fields,external_id,last_activity_at,stage) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),COALESCE((SELECT slug FROM pipeline_stages WHERE tenant_id=$1 AND is_default LIMIT 1),'new_inquiry')) ON CONFLICT DO NOTHING RETURNING *", [tid, name || phone, phone, email, source, extra.campaign, extra.ad_set, extra.form_name, extra.custom_fields || {}, extra.external_id || null]);
@@ -12,7 +20,7 @@ async function upsertLead(tid, { name, phone, email, source, extra = {} }) { pho
 // ---- WhatsApp Cloud API ----
 r.get("/whatsapp", wrap(async (req, res) => { const ok = await one("SELECT 1 FROM whatsapp_connections WHERE verify_token=$1", [req.query["hub.verify_token"]]); ok && req.query["hub.mode"] === "subscribe" ? res.send(req.query["hub.challenge"]) : res.sendStatus(403); }));
 r.post("/whatsapp", wrap(async (req, res) => {
-  if (process.env.META_APP_SECRET) { const sig = (req.headers["x-hub-signature-256"] || "").replace("sha256=", ""); const exp = crypto.createHmac("sha256", process.env.META_APP_SECRET).update(req.rawBody || "").digest("hex"); if (sig.length !== exp.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(exp))) return res.sendStatus(401); }
+  if (!verifyMetaSignature(req)) return res.sendStatus(401);
   res.sendStatus(200);
   for (const e of req.body.entry || []) for (const c of e.changes || []) { const v = c.value || {}; const pid = v.metadata?.phone_number_id; const conn = await one("SELECT tenant_id FROM whatsapp_connections WHERE phone_number_id=$1", [pid]); if (!conn) continue; const tid = conn.tenant_id;
     for (const s of v.statuses || []) { await q("UPDATE whatsapp_messages SET status=$1 WHERE wa_message_id=$2", [s.status, s.id]); await q("UPDATE whatsapp_campaign_recipients SET status=$1, error_code=$3, error_text=$4, updated_at=now() WHERE wa_message_id=$2", [s.status, s.id, s.errors?.[0]?.code ? String(s.errors[0].code) : null, s.errors?.[0]?.title || null]); }
@@ -61,6 +69,12 @@ r.post("/whatsapp", wrap(async (req, res) => {
 }));
 // ---- Exotel call status callback (per tenant) ----
 r.all("/exotel/:tid", wrap(async (req, res) => { const b = { ...req.query, ...req.body }; const tid = req.params.tid; if (!(await one("SELECT 1 FROM tenants WHERE id=$1", [tid]))) return res.sendStatus(404);
+  const exoCfg = await getIntegration(tid, "exotel").catch(() => ({}));
+  if (exoCfg.webhook_secret) {
+    const got = Buffer.from(String(req.query.secret || req.headers["x-exotel-secret"] || ""));
+    const exp = Buffer.from(String(exoCfg.webhook_secret));
+    if (got.length !== exp.length || !crypto.timingSafeEqual(got, exp)) return res.sendStatus(401);
+  }
   const dir = /incoming|inbound/i.test(b.Direction || "") ? "inbound" : "outbound"; const lead_no = dir === "inbound" ? b.From : b.To; const agent_no = dir === "inbound" ? b.To : b.From;
   let lead = null; if (lead_no) lead = (await upsertLead(tid, { phone: lead_no, source: dir === "inbound" ? "inbound_call" : "manual" })).lead; const agent = await one("SELECT id FROM users WHERE tenant_id=$1 AND regexp_replace(phone,'\\D','','g') LIKE '%'||right(regexp_replace($2,'\\D','','g'),10)", [tid, agent_no || ""]);
   const outcome = mapOutcome(b.Status || b.CallStatus || b.DialCallStatus); const dur = Number(b.ConversationDuration || b.DialCallDuration || b.Duration || 0);
@@ -72,7 +86,9 @@ r.all("/exotel/:tid", wrap(async (req, res) => { const b = { ...req.query, ...re
   res.sendStatus(200); }));
 // ---- Meta lead ads (leadgen) ----
 r.get("/meta", (req, res) => (req.query["hub.verify_token"] && req.query["hub.verify_token"] === process.env.META_VERIFY_TOKEN ? res.send(req.query["hub.challenge"]) : res.sendStatus(403)));
-r.post("/meta", wrap(async (req, res) => { res.sendStatus(200);
+r.post("/meta", wrap(async (req, res) => {
+  if (!verifyMetaSignature(req)) return res.sendStatus(401);
+  res.sendStatus(200);
   for (const e of req.body.entry || []) for (const c of e.changes || []) { if (c.field !== "leadgen") continue; const { leadgen_id, page_id, form_id, ad_id } = c.value; const pg = await one("SELECT tenant_id,page_token_enc FROM page_connections WHERE page_id=$1 AND is_active", [page_id]); if (!pg) continue;
     const j = await (await fetch(`https://graph.facebook.com/v21.0/${leadgen_id}?access_token=${decrypt(pg.page_token_enc).token}`)).json(); if (j.error) { console.error("meta lead", j.error.message); continue; }
     const f = Object.fromEntries((j.field_data || []).map((x) => [x.name, x.values?.[0]])); const known = ["full_name", "phone_number", "email", "name", "phone"]; const custom = Object.fromEntries(Object.entries(f).filter(([k]) => !known.includes(k)));
@@ -81,4 +97,26 @@ r.post("/meta", wrap(async (req, res) => { res.sendStatus(200);
 export const publicForms = Router();
 publicForms.post("/forms/:key", wrap(async (req, res) => { const f = await one("SELECT * FROM web_forms WHERE public_key=$1 AND active", [req.params.key]); if (!f) return res.sendStatus(404); const m = { name: "name", phone: "phone", email: "email", ...f.field_map }; const b = req.body || {};
   const { lead } = await upsertLead(f.tenant_id, { name: b[m.name], phone: b[m.phone], email: b[m.email], source: "web_form", extra: { form_name: f.name, custom_fields: b } }); await q("INSERT INTO web_form_submissions(form_id,tenant_id,payload,lead_id) VALUES($1,$2,$3,$4)", [f.id, f.tenant_id, b, lead?.id]); res.json({ ok: true }); }));
+
+publicForms.post("/enquiries", wrap(async (req, res) => {
+  const b = req.body || {};
+  const company = String(b.company || "").trim();
+  const email = String(b.email || "").trim();
+  if (!company || !email || !email.includes("@")) {
+    return res.status(400).json({ error: "Company name and a valid email are required" });
+  }
+  await q(
+    "INSERT INTO subscription_enquiries(company,plan,contact,email,team_size,details) VALUES($1,$2,$3,$4,$5,$6)",
+    [
+      company.slice(0, 120),
+      b.plan ? String(b.plan).slice(0, 60) : null,
+      b.contact ? String(b.contact).slice(0, 120) : null,
+      email.slice(0, 160),
+      b.team_size ? String(b.team_size).slice(0, 40) : null,
+      b.details ? String(b.details).slice(0, 1000) : null,
+    ]
+  );
+  res.status(201).json({ ok: true });
+}));
+
 export default r;

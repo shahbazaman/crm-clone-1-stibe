@@ -28,4 +28,11 @@ export function range(req) { // ?from=YYYY-MM-DD&to=YYYY-MM-DD (IST day bounds) 
 }
 export const toCsv = (cols, data) => [cols.join(","), ...data.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
 export const normPhone = (p) => (p || "").replace(/[^\d+]/g, "").replace(/^00/, "+");
+export function paginate(req, defaultLim = 25, maxLim = 100) {
+  const rawLim = Number(req.query?.limit);
+  const rawPage = Number(req.query?.page);
+  const limit = Number.isFinite(rawLim) && rawLim > 0 ? Math.min(Math.floor(rawLim), maxLim) : defaultLim;
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 0;
+  return { limit, page, offset: page * limit };
+}
 export { q, one, rows };

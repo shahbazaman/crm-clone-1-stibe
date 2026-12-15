@@ -125,7 +125,7 @@ export default function Team() {
           <Field label="Full name"><input className="input" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Email"><input className="input" onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="Phone (used for click-to-call)"><input className="input" onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-          <Field label="Password (8+)"><PasswordInput onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          <Field label="Password (10+)"><PasswordInput onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
           <Field label="Role">
             <select className="input" onChange={(e) => setF({ ...f, role: e.target.value })}>
               {["agent", "manager", "sub_admin", "admin", "viewer", "hr"].map((r) => <option key={r}>{r}</option>)}

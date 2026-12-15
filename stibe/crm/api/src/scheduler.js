@@ -1,7 +1,31 @@
+import { pool } from "./db.js";
 import { q, one, rows, getSetting } from "./util.js";
 import { sendTemplate } from "./integrations/whatsapp.js";
 import { graph, accountId } from "./integrations/meta.js";
 import { invalidateTenantCache } from "./redis.js";
+
+/** Clean up expired single-use replay tokens from consumed_tokens. */
+export async function purgeExpiredTokens() {
+  const res = await q("DELETE FROM consumed_tokens WHERE expires_at < now()");
+  return res.rowCount || 0;
+}
+
+/** Run a scheduled task under a Postgres advisory lock so worker & in-process loops never collide. */
+export async function withAdvisoryLock(lockKey, fn) {
+  const client = await pool.connect();
+  let acquired = false;
+  try {
+    const res = await client.query("SELECT pg_try_advisory_lock($1) AS ok", [lockKey]);
+    acquired = Boolean(res.rows[0]?.ok);
+    if (!acquired) return null;
+    return await fn();
+  } finally {
+    if (acquired) {
+      await client.query("SELECT pg_advisory_unlock($1)", [lockKey]).catch(() => {});
+    }
+    client.release();
+  }
+}
 
 /** Create due callback/task notifications for all tenants without duplicating alerts. */
 export async function scanDueReminders() {
@@ -136,14 +160,17 @@ export async function runAdsAutopilot(tenantId = null) {
 
 let timer = null;
 /** Start lightweight background cron inside API when Redis/worker isn't used (e.g. Render Free). */
-export function startInProcessScheduler() {
+export async function startInProcessScheduler() {
   if (timer || process.env.NODE_ENV === "test" || process.env.DISABLE_SCHEDULER === "true") return;
   if (process.env.REDIS_URL && process.env.FORCE_IN_PROCESS_SCHEDULER !== "true") return;
   timer = setInterval(async () => {
     try {
-      await scanDueReminders();
-      await scanInactiveLeads();
-      await processScheduledBroadcasts();
+      await withAdvisoryLock(7104201, async () => {
+        await scanDueReminders();
+        await scanInactiveLeads();
+        await processScheduledBroadcasts();
+        await purgeExpiredTokens();
+      });
     } catch (e) {
       console.error("[scheduler]", e.message);
     }

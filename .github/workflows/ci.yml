@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "chore/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stibe
+          POSTGRES_PASSWORD: stibe_ci_password
+          POSTGRES_DB: stibe_crm
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U stibe -d stibe_crm"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DATABASE_URL: postgres://stibe:stibe_ci_password@localhost:5432/stibe_crm
+      JWT_SECRET: ci-test-jwt-secret-with-at-least-32-chars
+      ENCRYPTION_KEY: ci-test-encryption-key-with-at-least-32-chars
+      CLICK_TO_CALL_ENABLED: "false"
+      PUSH_MODE: mock
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & Migrate API
+        working-directory: stibe/crm/api
+        run: |
+          npm ci
+          npm run migrate
+
+      - name: Run API Smoke Suite
+        working-directory: stibe/crm/api
+        run: npm test
+
+      - name: Typecheck & Build CRM Web
+        working-directory: stibe/crm/web
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+      - name: Typecheck & Build Admin
+        working-directory: stibe/admin
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare CI env for docker-compose.prod.yml
+        working-directory: stibe
+        run: |
+          cat > .env << 'EOF'
+          POSTGRES_USER=stibe
+          POSTGRES_PASSWORD=stibe_ci_db_password_32chars
+          POSTGRES_DB=stibe_crm
+          JWT_SECRET=ci_prod_jwt_secret_key_with_over_32_characters
+          ENCRYPTION_KEY=ci_prod_encryption_key_with_over_32_chars
+          CRM_DOMAIN=localhost
+          API_DOMAIN=localhost
+          ADMIN_DOMAIN=localhost
+          WEB_ORIGIN=http://localhost:3000
+          APP_URL=http://localhost:3000
+          PUBLIC_API_URL=http://localhost:4000
+          CLICK_TO_CALL_ENABLED=false
+          PUSH_MODE=mock
+          EOF
+
+      - name: Build production Docker images
+        working-directory: stibe
+        run: docker compose -f docker-compose.prod.yml build api web admin
+
+      - name: Start containers & verify healthchecks
+        working-directory: stibe
+        run: |
+          docker compose -f docker-compose.prod.yml up -d postgres redis api web admin
+          for i in $(seq 1 30); do
+            API_OK=$(docker compose -f docker-compose.prod.yml ps --format json api | grep -q '"Health":"healthy"' && echo yes || echo no)
+            WEB_OK=$(docker compose -f docker-compose.prod.yml ps --format json web | grep -q '"Health":"healthy"' && echo yes || echo no)
+            ADM_OK=$(docker compose -f docker-compose.prod.yml ps --format json admin | grep -q '"Health":"healthy"' && echo yes || echo no)
+            if [ "$API_OK" = "yes" ] && [ "$WEB_OK" = "yes" ] && [ "$ADM_OK" = "yes" ]; then
+              echo "All containers healthy"
+              docker compose -f docker-compose.prod.yml exec -T api node -e "fetch('http://127.0.0.1:4000/health').then(async r=>{console.log('api /health:', r.status, await r.text()); if(!r.ok) process.exit(1);})"
+              docker compose -f docker-compose.prod.yml exec -T web node -e "fetch('http://127.0.0.1:3000/login').then(r=>{console.log('web /login:', r.status); if(!r.ok) process.exit(1);})"
+              docker compose -f docker-compose.prod.yml exec -T admin node -e "fetch('http://127.0.0.1:3100/login').then(r=>{console.log('admin /login:', r.status); if(!r.ok) process.exit(1);})"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose -f docker-compose.prod.yml logs --tail=60 api web admin
+          exit 1
+
+      - name: Tear down containers
+        if: always()
+        working-directory: stibe
+        run: docker compose -f docker-compose.prod.yml down -v

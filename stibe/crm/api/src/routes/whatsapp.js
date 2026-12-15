@@ -61,9 +61,48 @@ r.delete("/flows/:id", need("admin", "sub_admin", "manager"), wrap(async (req, r
   res.json({ ok: true });
 }));
 r.post("/route", wrap(async (req, res) => { await q("UPDATE whatsapp_messages SET category=$3 WHERE tenant_id=$1 AND wa_number=$2", [req.user.tid, req.body.number, req.body.category || "hiring"]); res.json({ ok: true }); }));
-r.post("/polish", wrap(async (req, res) => res.json({ text: await ai(req.user.tid, [{ role: "system", content: "Rewrite the user's rough note as a polite, clear WhatsApp message for a customer. Fix grammar. Return only the message." }, { role: "user", content: req.body.text }], { max: 400 }) })));
-r.post("/classify-all", wrap(async (req, res) => { const c = await rows("SELECT DISTINCT ON (wa_number) wa_number, body FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' ORDER BY wa_number, created_at DESC LIMIT 100", [req.user.tid]); let n = 0;
-  for (const m of c) { const t = (await ai(req.user.tid, [{ role: "system", content: "Classify this WhatsApp message as exactly one word: sales or hiring." }, { role: "user", content: m.body || "" }], { max: 5 })).toLowerCase(); const cat = t.includes("hiring") ? "hiring" : "sales"; await q("UPDATE whatsapp_messages SET category=$3 WHERE tenant_id=$1 AND wa_number=$2", [req.user.tid, m.wa_number, cat]); n++; } res.json({ classified: n }); }));
+r.post("/polish", wrap(async (req, res) => res.json({ text: await ai(req.user.tid, [{ role: "system", content: "Rewrite the user's rough note as a polite, clear WhatsApp message for a customer. Fix grammar. Return only the message." }, { role: "user", content: req.body.text }], { max: 400, tier: "fast" }) })));
+r.post("/classify-all", wrap(async (req, res) => {
+  const c = await rows(
+    "SELECT DISTINCT ON (wa_number) wa_number, body FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' ORDER BY wa_number, created_at DESC LIMIT 100",
+    [req.user.tid]
+  );
+  let n = 0;
+  for (let i = 0; i < c.length; i += 25) {
+    const chunk = c.slice(i, i + 25);
+    const payload = chunk.map((m, idx) => ({ idx, text: String(m.body || "").slice(0, 300) }));
+    let map = new Map();
+    try {
+      const raw = await ai(
+        req.user.tid,
+        [
+          {
+            role: "system",
+            content:
+              'Classify each WhatsApp message item as "sales" or "hiring". Return strict JSON only: {"items":[{"idx":0,"category":"sales"}]}',
+          },
+          { role: "user", content: JSON.stringify(payload) },
+        ],
+        { json: true, max: 350, tier: "fast" }
+      );
+      const parsed = JSON.parse(raw);
+      for (const item of parsed?.items || []) {
+        const cat = String(item?.category || "").toLowerCase().includes("hiring") ? "hiring" : "sales";
+        map.set(Number(item?.idx), cat);
+      }
+    } catch {
+      // Fallback to sales if batch JSON fails
+    }
+    const numbers = chunk.map((m) => m.wa_number);
+    const cats = chunk.map((_, idx) => map.get(idx) || "sales");
+    await q(
+      "UPDATE whatsapp_messages m SET category = v.cat FROM (SELECT unnest($2::text[]) AS wa, unnest($3::text[]) AS cat) v WHERE m.tenant_id=$1 AND m.wa_number=v.wa",
+      [req.user.tid, numbers, cats]
+    );
+    n += chunk.length;
+  }
+  res.json({ classified: n });
+}));
 r.get("/templates", wrap(async (req, res) => res.json(await listTemplates(req.user.tid))));
 r.get("/quick-replies", wrap(async (req, res) => res.json(await rows("SELECT * FROM whatsapp_quick_replies WHERE tenant_id=$1 ORDER BY title", [req.user.tid]))));
 r.post("/quick-replies", wrap(async (req, res) => res.status(201).json(await one("INSERT INTO whatsapp_quick_replies(tenant_id,title,body) VALUES($1,$2,$3) RETURNING *", [req.user.tid, req.body.title, req.body.body]))));

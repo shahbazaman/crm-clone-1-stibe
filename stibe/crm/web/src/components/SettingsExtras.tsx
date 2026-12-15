@@ -394,3 +394,162 @@ export function GoogleSyncPanel({ mode }: { mode: "sheets" | "calendar" }) {
     </div>
   );
 }
+
+export function UsageRetentionPanel() {
+  const { data, reload } = useApi<any>("/settings/usage");
+  const [days, setDays] = useState(90);
+  const [optIn, setOptIn] = useState(false);
+  const [notifyDays, setNotifyDays] = useState(7);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (data?.retention) {
+      setDays(Number(data.retention.recording_retention_days ?? 90));
+      setOptIn(Boolean(data.retention.opt_in_purge));
+      setNotifyDays(Number(data.retention.notify_days_before ?? 7));
+    }
+  }, [data]);
+
+  const saveRetention = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await api("/settings/retention", {
+        method: "PUT",
+        body: {
+          recording_retention_days: days,
+          opt_in_purge: optIn,
+          notify_days_before: notifyDays,
+        },
+      });
+      playSound("save");
+      setMsg("Retention policy saved ✓");
+      reload();
+    } catch (e: any) {
+      setMsg("⚠ " + e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!data) return <Loading />;
+
+  const today = data.today || {};
+  const limits = data.limits || {};
+  const callsPct = limits.dailyCalls > 0 ? Math.min(100, Math.round(((today.ai_calls || 0) / limits.dailyCalls) * 100)) : 0;
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-bold">Daily AI &amp; Transcription Meter</div>
+            <p className="text-muted">
+              Key mode: <b>{limits.byok ? "Bring Your Own Key (BYOK)" : "Pooled Workspace Quota"}</b>
+              {limits.plan ? ` · Plan: ${limits.plan}` : ""}
+            </p>
+          </div>
+          <span className="pill font-mono text-[11px]">
+            ${Number(today.est_cost_usd || 0).toFixed(4)} est. today
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="rounded-xl border border-border bg-subtle/40 p-3">
+            <div className="text-[11px] text-muted">AI Calls Today</div>
+            <div className="mt-1 text-base font-bold">
+              {today.ai_calls || 0} <span className="text-[11px] font-normal text-muted">/ {limits.byok ? "∞" : limits.dailyCalls}</span>
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-subtle/40 p-3">
+            <div className="text-[11px] text-muted">Tokens Used Today</div>
+            <div className="mt-1 text-base font-bold">
+              {((today.prompt_tokens || 0) + (today.completion_tokens || 0)).toLocaleString()}
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-subtle/40 p-3">
+            <div className="text-[11px] text-muted">Whisper STT (sec)</div>
+            <div className="mt-1 text-base font-bold">
+              {today.stt_seconds || 0}s <span className="text-[11px] font-normal text-muted">/ {limits.byok ? "∞" : `${limits.dailySttSeconds || 0}s`}</span>
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-subtle/40 p-3">
+            <div className="text-[11px] text-muted">Quota Utilization</div>
+            <div className="mt-1 text-base font-bold">{limits.byok ? "BYOK" : `${callsPct}%`}</div>
+          </div>
+        </div>
+
+        {!limits.byok && (
+          <div className="h-2 w-full overflow-hidden rounded-full bg-subtle">
+            <div
+              className={`h-full transition-all ${callsPct >= 90 ? "bg-red-500" : callsPct >= 80 ? "bg-amber-500" : "bg-brand"}`}
+              style={{ width: `${callsPct}%` }}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-4 space-y-3">
+        <div className="text-sm font-bold">Call Recording Retention Policy</div>
+        <p className="text-muted">
+          Purging is strictly opt-in. When enabled, recordings older than the retention window trigger an admin warning{" "}
+          <b>{notifyDays} days</b> before automatic deletion from storage.
+        </p>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Retention Window (days)">
+            <input
+              type="number"
+              min={7}
+              max={3650}
+              className="input"
+              value={days}
+              onChange={(e) => setDays(Math.max(7, Math.min(3650, Number(e.target.value) || 90)))}
+            />
+          </Field>
+          <Field label="Advance Warning (days before delete)">
+            <input
+              type="number"
+              min={1}
+              max={30}
+              className="input"
+              value={notifyDays}
+              onChange={(e) => setNotifyDays(Math.max(1, Math.min(30, Number(e.target.value) || 7)))}
+            />
+          </Field>
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-subtle/30 p-3">
+          <input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} />
+          <span>
+            <b>Enable scheduled purge</b> — permanently delete expired call audio files after the {notifyDays}-day warning window.
+          </span>
+        </label>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" disabled={busy} className="btn btn-brand" onClick={saveRetention}>
+            {busy ? "Saving…" : "Save Retention Policy"}
+          </button>
+          {msg && <span className="text-muted">{msg}</span>}
+        </div>
+      </div>
+
+      {Array.isArray(data.days) && data.days.length > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-4 space-y-2">
+          <div className="text-sm font-bold">Recent Daily AI Usage</div>
+          <Table
+            cols={["Date", "Calls", "Tokens", "STT (s)", "Est. Cost"]}
+            rows={data.days.slice(0, 14).map((d: any) => [
+              fdate(d.usage_date),
+              d.ai_calls || 0,
+              ((d.prompt_tokens || 0) + (d.completion_tokens || 0)).toLocaleString(),
+              d.stt_seconds || 0,
+              `$${Number(d.est_cost_usd || 0).toFixed(4)}`,
+            ])}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

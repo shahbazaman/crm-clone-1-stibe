@@ -747,7 +747,7 @@ r.post(
         },
         { role: "user", content: translated_text || transcript },
       ],
-      { json: true }
+      { json: true, max: 350, tier: "fast" }
     );
     const a = JSON.parse(out);
     await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [a, c.id]);
@@ -760,44 +760,61 @@ r.post(
 );
 
 /** Download audio from S3/Neon Storage or URL, transcribe via Whisper, and optionally run AI coaching score. */
-export async function autoTranscribeAndScoreCall(tid, callId, { score = true } = {}) {
+export async function autoTranscribeAndScoreCall(tid, callId, { score = true, force = false } = {}) {
   const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tid]);
   if (!c) throw bad("Call not found", 404);
-  if (!c.recording_key && !c.recording_url) throw bad("No audio recording attached to this call", 400);
+  if (!c.transcript && !c.recording_key && !c.recording_url) throw bad("No audio recording attached to this call", 400);
 
-  let buffer, filename = "call.m4a", mimeType = "audio/mp4";
-  if (c.recording_key && isR2Configured()) {
-    const obj = await getR2ObjectStream(c.recording_key);
-    if (!obj?.stream) throw bad("Recording object not found in storage", 404);
-    mimeType = obj.contentType || mimeType;
-    filename = c.recording_key.split("/").pop() || filename;
-    if (typeof obj.stream.transformToByteArray === "function") {
-      buffer = Buffer.from(await obj.stream.transformToByteArray());
-    } else {
-      const chunks = [];
-      for await (const ch of obj.stream) chunks.push(ch);
-      buffer = Buffer.concat(chunks);
+  let transcriptText = c.transcript || "";
+  let provider = "cached";
+
+  if (!transcriptText || force) {
+    if (Number(c.duration_sec || 0) > 0 && Number(c.duration_sec) < 10) {
+      return { ok: true, skipped: true, reason: "Call shorter than 10s", id: c.id };
     }
-  } else if (c.recording_url) {
-    const x = await getIntegration(tid, "exotel");
-    const u = await fetch(c.recording_url, {
-      headers: x.api_key ? { Authorization: "Basic " + Buffer.from(`${x.api_key}:${x.api_token}`).toString("base64") } : {},
+    let buffer;
+    let filename = "call.m4a";
+    let mimeType = "audio/mp4";
+    if (c.recording_key && isR2Configured()) {
+      const obj = await getR2ObjectStream(c.recording_key);
+      if (!obj?.stream) throw bad("Recording object not found in storage", 404);
+      mimeType = obj.contentType || mimeType;
+      filename = c.recording_key.split("/").pop() || filename;
+      if (typeof obj.stream.transformToByteArray === "function") {
+        buffer = Buffer.from(await obj.stream.transformToByteArray());
+      } else {
+        const chunks = [];
+        for await (const ch of obj.stream) chunks.push(ch);
+        buffer = Buffer.concat(chunks);
+      }
+    } else if (c.recording_url) {
+      const x = await getIntegration(tid, "exotel");
+      const u = await fetch(c.recording_url, {
+        headers: x.api_key ? { Authorization: "Basic " + Buffer.from(`${x.api_key}:${x.api_token}`).toString("base64") } : {},
+      });
+      if (!u.ok) throw bad("Failed to download call audio", 502);
+      mimeType = u.headers.get("content-type") || mimeType;
+      buffer = Buffer.from(await u.arrayBuffer());
+    } else {
+      throw bad("Object storage is not configured", 412);
+    }
+
+    const stt = await transcribeAudio(tid, {
+      buffer,
+      filename,
+      mimeType,
+      durationSec: Number(c.duration_sec || 0),
     });
-    if (!u.ok) throw bad("Failed to download call audio", 502);
-    mimeType = u.headers.get("content-type") || mimeType;
-    buffer = Buffer.from(await u.arrayBuffer());
-  } else {
-    throw bad("Object storage is not configured", 412);
+    transcriptText = stt.text;
+    provider = stt.provider;
+    await q(
+      "UPDATE exotel_call_logs SET transcript=$1, analysis_status=CASE WHEN analysis_status='none' THEN 'transcribed' ELSE analysis_status END WHERE id=$2",
+      [transcriptText, c.id]
+    );
   }
 
-  const stt = await transcribeAudio(tid, { buffer, filename, mimeType });
-  await q(
-    "UPDATE exotel_call_logs SET transcript=$1, analysis_status=CASE WHEN analysis_status='none' THEN 'transcribed' ELSE analysis_status END WHERE id=$2",
-    [stt.text, c.id]
-  );
-
   let analysis = null;
-  if (score && stt.text) {
+  if (score && transcriptText) {
     const out = await ai(
       tid,
       [
@@ -806,9 +823,9 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true } =
           content:
             'You coach sales counselors. Return JSON: {"score":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
         },
-        { role: "user", content: stt.text },
+        { role: "user", content: transcriptText },
       ],
-      { json: true }
+      { json: true, max: 350, tier: "fast" }
     );
     analysis = JSON.parse(out);
     await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [analysis, c.id]);
@@ -818,13 +835,16 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true } =
     );
   }
 
-  return { ok: true, id: c.id, provider: stt.provider, transcript: stt.text, analysis };
+  return { ok: true, id: c.id, provider, transcript: transcriptText, analysis };
 }
 
 r.post(
   "/:id/transcribe",
   wrap(async (req, res) => {
-    const resObj = await autoTranscribeAndScoreCall(req.user.tid, req.params.id, { score: req.body?.score !== false });
+    const resObj = await autoTranscribeAndScoreCall(req.user.tid, req.params.id, {
+      score: req.body?.score !== false,
+      force: req.body?.force !== false,
+    });
     res.json(resObj);
   })
 );

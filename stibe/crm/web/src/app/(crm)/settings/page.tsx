@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, GripVertical, Plus, Search, Trash2, CheckCircle2, RefreshCw } from "lucide-react";
 import { PageHeader, Card, Field, ErrorBox, Table, Loading, Kpi, PasswordInput } from "@/components/ui";
-import { KnowledgeBasePanel, LeadRoutingPanel, WhatsAppFlowsPanel, AutomationsPanel, GoogleSyncPanel } from "@/components/SettingsExtras";
+import { KnowledgeBasePanel, LeadRoutingPanel, WhatsAppFlowsPanel, AutomationsPanel, GoogleSyncPanel, UsageRetentionPanel } from "@/components/SettingsExtras";
 import { useApi, api, fdate } from "@/lib/api";
 import { playSound } from "@/lib/sound";
 
 const GROUPS: Record<string, string[]> = {
-  Workspace: ["General", "Work activity", "Automations"],
+  Workspace: ["General", "Work activity", "Automations", "AI Usage & Retention"],
   "Leads & Pipeline": ["Pipeline Stages", "Lead Routing", "Lead Columns", "Lead Sources", "Tags"],
   Marketing: ["Campaign Categories", "Region Rules"],
   WhatsApp: ["WhatsApp Connections", "WhatsApp Flows", "Auto-Reply & AI"],
@@ -24,6 +24,7 @@ const STAGE_SUBTITLES: Record<string, string> = {
   "Knowledge Base (RAG)": "Upload FAQs, brochures & pricing for Naume Bot + WhatsApp AI",
   "WhatsApp Flows": "Keyword & multi-step interactive customer drip flows",
   Automations: "Inactive lead nudges & automatic call Whisper transcription",
+  "AI Usage & Retention": "Daily AI/STT quota meter & opt-in call recording retention",
   "Facebook / Meta": "Lead sync & ad accounts",
   "WhatsApp Connections": "Connected business numbers & webhook",
   "Auto-Reply & AI": "Greeting messages & AI agent behavior",
@@ -594,6 +595,7 @@ function General() {
 function Panel({ p }: { p: string }) {
   if (p === "General") return <General />;
   if (p === "Automations") return <AutomationsPanel />;
+  if (p === "AI Usage & Retention") return <UsageRetentionPanel />;
   if (p === "Pipeline Stages") return <Stages />;
   if (p === "Lead Routing") return <LeadRoutingPanel />;
   if (p === "Knowledge Base (RAG)") return <KnowledgeBasePanel />;

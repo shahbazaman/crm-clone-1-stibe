@@ -13,12 +13,16 @@ function downloadSampleCsv() {
   const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "leads-sample.csv"; a.click();
 }
 function Leads() {
-  const sp = useSearchParams(); const router = useRouter(); const [src, setSrc] = useState("all"); const [stage, setStage] = useState(""); const [qs, setQs] = useState(""); const [sort, setSort] = useState("created_desc"); const [page, setPage] = useState(0); const [modal, setModal] = useState(""); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
+  const sp = useSearchParams(); const router = useRouter(); const [src, setSrc] = useState("all"); const [stage, setStage] = useState(""); const [qs, setQs] = useState(""); const [debouncedQs, setDebouncedQs] = useState(""); const [sort, setSort] = useState("created_desc"); const [page, setPage] = useState(0); const [modal, setModal] = useState(""); const [err, setErr] = useState(""); const [msg, setMsg] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQs(qs), 250);
+    return () => clearTimeout(t);
+  }, [qs]);
   const [assigned, setAssigned] = useState(sp.get("assigned") || ""); const [priority, setPriority] = useState("");
-  const query = new URLSearchParams({ sort, page: String(page), limit: "25", ...(qs && { q: qs }), ...(stage && { stage }), ...(assigned && { assigned }), ...(priority && { priority }), ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}) }).toString();
+  const query = new URLSearchParams({ sort, page: String(page), limit: "25", ...(debouncedQs && { q: debouncedQs }), ...(stage && { stage }), ...(assigned && { assigned }), ...(priority && { priority }), ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}) }).toString();
   const leads = useApi<any>("/leads?" + query); const counts = useApi<any>("/leads/counts"); const stages = useApi<any[]>("/settings/stages"); const team = useApi<any>("/team"); const openId = sp.get("lead"); const detail = useApi<any>(openId ? "/leads/" + openId : null);
   const [assignTo, setAssignTo] = useState(""); const [dups, setDups] = useState<any[]>([]); const [route, setRoute] = useState<any>({});
-  useEffect(() => { setPage(0); }, [src, stage, qs, sort, assigned, priority]);
+  useEffect(() => { setPage(0); }, [src, stage, debouncedQs, sort, assigned, priority]);
   const tabs = [{ id: "all", label: `All ${counts.data?.total ?? ""}` }, ...Object.entries(counts.data?.bySource || {}).map(([s, n]) => ({ id: s, label: `${SOURCE_LABEL[s] || s} ${n}` })), ...(counts.data?.routed ? [{ id: "routed", label: `Routed In ${counts.data.routed}` }] : [])];
   const act = async (fn: () => Promise<any>, ok = "") => { setErr(""); try { await fn(); setMsg(ok); leads.reload(); counts.reload(); detail.reload(); } catch (e: any) { setErr(e.message); } };
   return (<>

@@ -1,11 +1,12 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { Download, Printer, Sparkles } from "lucide-react";
 import { PageHeader, Tabs, Card, Kpi, Table, RangeBar, rq, Empty, Loading } from "@/components/ui";
 import { useApi, api, dur, fdate, download, inr } from "@/lib/api";
-import AudioPlayer from "@/components/AudioPlayer";
+const AudioPlayer = dynamic(() => import("@/components/AudioPlayer"), { ssr: false });
 
 const TABS = [
   ["pulse", "Pulse"],

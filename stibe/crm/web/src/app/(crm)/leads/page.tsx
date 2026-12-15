@@ -1,6 +1,8 @@
 "use client";
 import { Suspense, useEffect, useState } from "react"; import { useSearchParams, useRouter } from "next/navigation"; import Link from "next/link";
-import { PageHeader, Modal, Field, Table, Pager, ErrorBox, Tabs, PasswordInput } from "@/components/ui"; import { useApi, api, download, SOURCE_LABEL, ago } from "@/lib/api"; import AddLead from "@/components/AddLead"; import LeadDetailsDrawer from "@/components/LeadDetailsDrawer"; import { Upload, Download, Copy, UserPlus, Route, Plus, MessageSquare, Phone, Mail, Sparkles } from "lucide-react";
+import dynamic from "next/dynamic";
+import { PageHeader, Modal, Field, Table, Pager, ErrorBox, Tabs, PasswordInput } from "@/components/ui"; import { useApi, api, download, SOURCE_LABEL, ago } from "@/lib/api"; import AddLead from "@/components/AddLead"; import { Upload, Download, Copy, UserPlus, Route, Plus, MessageSquare, Phone, Mail, Sparkles } from "lucide-react";
+const LeadDetailsDrawer = dynamic(() => import("@/components/LeadDetailsDrawer"), { ssr: false });
 const AV_COLS = ["#15803d", "#b45309", "#1d4ed8", "#7B392D", "#0f766e", "#6d28d9"];
 function leadInitials(n?: string) { const p = String(n || "").trim().split(/\s+/).filter(Boolean); return !p.length ? "NA" : p.length === 1 ? p[0].slice(0, 2).toUpperCase() : (p[0][0] + p[p.length - 1][0]).toUpperCase(); }
 function leadCol(n?: string) { let h = 0; const s = String(n || "L"); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return AV_COLS[h % AV_COLS.length]; }

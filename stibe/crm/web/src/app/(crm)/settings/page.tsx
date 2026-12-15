@@ -1,12 +1,19 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, GripVertical, Plus, Search, Trash2, CheckCircle2, RefreshCw } from "lucide-react";
 import { PageHeader, Card, Field, ErrorBox, Table, Loading, Kpi, PasswordInput } from "@/components/ui";
-import { KnowledgeBasePanel, LeadRoutingPanel, WhatsAppFlowsPanel, AutomationsPanel, GoogleSyncPanel, UsageRetentionPanel } from "@/components/SettingsExtras";
 import { useApi, api, fdate } from "@/lib/api";
 import { playSound } from "@/lib/sound";
+
+const KnowledgeBasePanel = dynamic(() => import("@/components/SettingsExtras").then((m) => m.KnowledgeBasePanel), { ssr: false, loading: () => <Loading /> });
+const LeadRoutingPanel = dynamic(() => import("@/components/SettingsExtras").then((m) => m.LeadRoutingPanel), { ssr: false, loading: () => <Loading /> });
+const WhatsAppFlowsPanel = dynamic(() => import("@/components/SettingsExtras").then((m) => m.WhatsAppFlowsPanel), { ssr: false, loading: () => <Loading /> });
+const AutomationsPanel = dynamic(() => import("@/components/SettingsExtras").then((m) => m.AutomationsPanel), { ssr: false, loading: () => <Loading /> });
+const GoogleSyncPanel = dynamic(() => import("@/components/SettingsExtras").then((m) => m.GoogleSyncPanel), { ssr: false, loading: () => <Loading /> });
+const UsageRetentionPanel = dynamic(() => import("@/components/SettingsExtras").then((m) => m.UsageRetentionPanel), { ssr: false, loading: () => <Loading /> });
 
 const GROUPS: Record<string, string[]> = {
   Workspace: ["General", "Work activity", "Automations", "AI Usage & Retention"],

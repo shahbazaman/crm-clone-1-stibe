@@ -491,6 +491,87 @@ r.post(
     });
 
     const durSec = Math.max(0, Number(b.duration_sec) || 0);
+
+    // Deduplicate when DialCallOutcomeReporter logs the call first and UploadEngine syncs the recording seconds later
+    let existingCall = null;
+    if (matchedCmd?.id) {
+      existingCall = await one(
+        "SELECT id, call_sid, lead_id, recording_key, recording_url, transcript FROM exotel_call_logs WHERE tenant_id=$1 AND call_command_id=$2 ORDER BY started_at DESC LIMIT 1",
+        [tid, matchedCmd.id]
+      );
+    }
+    if (!existingCall && startedAt && tail) {
+      existingCall = await one(
+        `SELECT id, call_sid, lead_id, recording_key, recording_url, transcript
+         FROM exotel_call_logs
+         WHERE tenant_id=$1 AND agent_id=$2 AND COALESCE(call_method,'exotel')='android_sim'
+           AND right(regexp_replace(COALESCE(to_number,''),'\\D','','g'),10)=$3
+           AND abs(extract(epoch from (started_at - $4::timestamptz))) <= 15
+         ORDER BY started_at DESC LIMIT 1`,
+        [tid, req.device.user_id, tail, startedAt]
+      );
+    }
+
+    if (existingCall) {
+      const merged = await one(
+        `UPDATE exotel_call_logs SET
+           recording_key = COALESCE($1, recording_key),
+           recording_url = COALESCE($2, recording_url),
+           transcript = COALESCE($3, transcript),
+           translated_text = COALESCE($4, translated_text),
+           duration_sec = GREATEST(COALESCE(duration_sec, 0), $5),
+           outcome = COALESCE(NULLIF($6, ''), outcome),
+           analysis_status = CASE WHEN $3 IS NOT NULL AND analysis_status='none' THEN 'transcribed' ELSE analysis_status END
+         WHERE id=$7
+         RETURNING id, lead_id, recording_key, recording_url, transcript`,
+        [
+          recordingKey,
+          recordingUrl,
+          b.transcript || null,
+          b.translated_text || null,
+          durSec,
+          b.outcome || null,
+          existingCall.id,
+        ]
+      );
+      if (existingCall.call_sid?.startsWith("mob_")) {
+        const mobId = existingCall.call_sid.slice(4);
+        await q(
+          `UPDATE mobile_call_logs SET
+             recording_key = COALESCE($1, recording_key),
+             recording_url = COALESCE($2, recording_url),
+             transcript = COALESCE($3, transcript),
+             translated_text = COALESCE($4, translated_text),
+             duration_sec = GREATEST(COALESCE(duration_sec, 0), $5),
+             notes = COALESCE($6, notes)
+           WHERE id=$7 AND tenant_id=$8`,
+          [recordingKey, recordingUrl, b.transcript || null, b.translated_text || null, durSec, b.notes || null, mobId, tid]
+        ).catch(() => {});
+      }
+      if (!merged.transcript && (merged.recording_key || merged.recording_url) && (!existingCall.recording_key && !existingCall.recording_url)) {
+        const autoCfg = await getSetting(tid, "automation", {});
+        if (autoCfg.auto_transcribe_calls) {
+          const queued = await enqueueJob("call-analysis", "transcribe-call", {
+            callId: merged.id,
+            tenantId: tid,
+            autoTranscribe: true,
+          });
+          if (!queued) {
+            import("./calls.js").then((m) => m.autoTranscribeAndScoreCall(tid, merged.id, { score: true }).catch(() => {}));
+          }
+        }
+      }
+      return res.status(201).json({
+        ok: true,
+        id: merged.id,
+        lead_id: merged.lead_id || lead?.id || null,
+        recording_key: merged.recording_key || null,
+        has_recording: Boolean(merged.recording_key || merged.recording_url),
+        callCommandId: matchedCmd?.id || null,
+        deduplicated: true,
+      });
+    }
+
     const mob = await one(
       `INSERT INTO mobile_call_logs(tenant_id,agent_id,lead_id,number,direction,outcome,duration_sec,started_at,recording_key,recording_url,transcript,translated_text,notes,call_command_id)
        VALUES($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()),$9,$10,$11,$12,$13,$14) RETURNING id`,
@@ -565,6 +646,8 @@ r.post(
       id: callRow.id,
       mobile_log_id: mob.id,
       lead_id: lead?.id || null,
+      recording_key: recordingKey,
+      has_recording: Boolean(recordingKey || recordingUrl),
       callCommandId: matchedCmd?.id || null,
     });
   })

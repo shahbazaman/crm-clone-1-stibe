@@ -451,8 +451,14 @@ r.post(
   "/sync/init",
   wrap(async (req, res) => {
     const parsed = MobileSyncInitSchema.safeParse(req.body || {});
-    if (!parsed.success) throw bad("Invalid sync payload");
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw bad(`Invalid sync payload (${issue?.path?.join(".") || "body"}: ${issue?.message || "invalid"})`);
+    }
     const b = parsed.data;
+    const startedAt = b.started_at && String(b.started_at).trim() ? String(b.started_at).trim() : null;
+    const recordingKey = b.recording_key && String(b.recording_key).trim() ? String(b.recording_key).trim() : null;
+    const recordingUrl = b.recording_url && String(b.recording_url).trim() ? String(b.recording_url).trim() : null;
     if (!b.phone && !b.lead_id) throw bad("phone or lead_id required");
 
     const tid = req.device.tenant_id;
@@ -496,9 +502,9 @@ r.post(
         b.direction || "outbound",
         b.outcome || "connected",
         durSec,
-        b.started_at || null,
-        b.recording_key || null,
-        b.recording_url || null,
+        startedAt,
+        recordingKey,
+        recordingUrl,
         b.transcript || null,
         b.translated_text || null,
         b.notes || null,
@@ -519,12 +525,12 @@ r.post(
         clean || lead?.phone || "",
         b.outcome || "connected",
         durSec,
-        b.recording_key || null,
-        b.recording_url || null,
+        recordingKey,
+        recordingUrl,
         b.transcript || null,
         b.translated_text || null,
         countryGroup(clean || lead?.phone || ""),
-        b.started_at || null,
+        startedAt,
         b.transcript ? "transcribed" : "none",
         matchedCmd?.id || null,
       ]
@@ -540,7 +546,7 @@ r.post(
       await recomputeLeadScore(tid, lead.id);
     }
 
-    if (!b.transcript && (b.recording_key || b.recording_url)) {
+    if (!b.transcript && (recordingKey || recordingUrl)) {
       const autoCfg = await getSetting(tid, "automation", {});
       if (autoCfg.auto_transcribe_calls) {
         const queued = await enqueueJob("call-analysis", "transcribe-call", {

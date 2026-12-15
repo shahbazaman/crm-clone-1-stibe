@@ -2,19 +2,30 @@ import crypto from "crypto";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-const cfg = () => ({
-  endpoint: process.env.R2_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3 || "",
-  accessKeyId: process.env.R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || "",
-  secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY || "",
-  bucket:
-    process.env.R2_BUCKET ||
-    process.env.NEON_STORAGE_BUCKET ||
-    (process.env.AWS_ENDPOINT_URL_S3 && !process.env.R2_ENDPOINT ? "uploads" : "stibe-recordings"),
-  region: process.env.R2_REGION || process.env.AWS_REGION || "auto",
-  publicUrl: (process.env.R2_PUBLIC_URL || "").replace(/\/$/, ""),
-});
+const detectRegion = (endpoint, explicit) => {
+  const m = String(endpoint || "").match(/\.([a-z]{2}-[a-z]+-\d+)\.aws\.neon\.tech/i);
+  if (m && (!explicit || explicit === "auto")) return m[1].toLowerCase();
+  return explicit || "auto";
+};
+
+const cfg = () => {
+  const endpoint = process.env.R2_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3 || "";
+  const explicitRegion = process.env.R2_REGION || process.env.AWS_REGION || "";
+  return {
+    endpoint,
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || "",
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY || "",
+    bucket:
+      process.env.R2_BUCKET ||
+      process.env.NEON_STORAGE_BUCKET ||
+      (process.env.AWS_ENDPOINT_URL_S3 && !process.env.R2_ENDPOINT ? "uploads" : "stibe-recordings"),
+    region: detectRegion(endpoint, explicitRegion),
+    publicUrl: (process.env.R2_PUBLIC_URL || "").replace(/\/$/, ""),
+  };
+};
 
 let s3 = null;
+let s3Key = "";
 
 export function isR2Configured() {
   const c = cfg();
@@ -24,11 +35,17 @@ export function isR2Configured() {
 export function getS3Client() {
   const c = cfg();
   if (!isR2Configured()) return null;
-  if (!s3) {
+  const cacheKey = `${c.endpoint}|${c.region}|${c.accessKeyId}|${c.bucket}`;
+  if (!s3 || s3Key !== cacheKey) {
+    s3Key = cacheKey;
     s3 = new S3Client({
       region: c.region,
       endpoint: c.endpoint,
       forcePathStyle: true, // required by Neon Object Storage; also works with Cloudflare R2
+      // Disable AWS SDK v3 default flexible CRC32 checksums on presigned PUT URLs,
+      // which otherwise append x-amz-checksum-crc32=AAAAAA== and reject real browser/Android PUT uploads.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
       credentials: {
         accessKeyId: c.accessKeyId,
         secretAccessKey: c.secretAccessKey,

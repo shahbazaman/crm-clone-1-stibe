@@ -643,11 +643,12 @@ function Panel({ p }: { p: string }) {
     return (
       <Integration
         provider="ai"
-        note="Optional per-workspace override. Supports OpenRouter (sk-or-...), Groq, and Gemini."
+        note="Optional per-workspace override. Supports Groq (gsk_...), OpenRouter (sk-or-...), Gemini, and xAI Grok (xai-...)."
         fields={[
           ["openrouter_key", "OpenRouter API key (sk-or-v1-...)"],
           ["openrouter_model", "OpenRouter model (e.g. openai/gpt-4o)"],
-          ["groq_key", "Groq API key"],
+          ["groq_key", "Groq API key (gsk_...)"],
+          ["groq_model", "Groq model (auto or llama-3.3-70b-versatile)"],
           ["gemini_key", "Gemini API key"],
         ]}
       />

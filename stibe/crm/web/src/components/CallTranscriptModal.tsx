@@ -8,6 +8,7 @@ import { playSound } from "@/lib/sound";
 
 export interface TranscriptTurn {
   speaker: string;
+  role?: string;
   text: string;
   translated?: string;
   start_sec?: number;
@@ -200,10 +201,15 @@ export default function CallTranscriptModal({
   }, [call?.id, call?.transcript, call?.translated_text, call?.has_recording]);
 
   const turns = useMemo(() => normalizeTurns(data), [data]);
+  const [showQa, setShowQa] = useState(false);
   const analysis = data?.analysis || {};
-  const prof = analysis.professional ?? analysis.score;
-  const happy = analysis.happiness ?? analysis.score;
-  const serv = analysis.service ?? analysis.score;
+  const perfObj = data?.performance_json || analysis.performance || null;
+  const insightsObj = data?.insights_json || analysis.insights || null;
+  const summaryDetail = data?.summary_json || analysis.summary_detail || null;
+  const hl = perfObj?.headline || {};
+  const prof = hl.professional ?? analysis.professional ?? analysis.score;
+  const happy = hl.happiness ?? analysis.happiness ?? analysis.score;
+  const serv = hl.service ?? analysis.service ?? analysis.score;
   const detectedLabel = data?.transcript_language || "Auto";
 
   const hasRecording = Boolean(data?.has_recording || data?.recording_key || data?.recording_url);
@@ -225,15 +231,20 @@ export default function CallTranscriptModal({
           transcript: res.transcript,
           transcript_language: res.transcript_language,
           transcript_turns: res.transcript_turns,
-          translated_text: null,
-          translated_language: null,
+          translated_text: res.translated_text ?? null,
+          translated_language: res.translated_language ?? null,
+          summary_json: res.summary_json ?? data.summary_json,
+          insights_json: res.insights_json ?? data.insights_json,
+          performance_json: res.performance_json ?? data.performance_json,
+          pipeline_stage: res.pipeline_stage ?? "completed",
+          last_stage: res.last_stage ?? "analysis",
           analysis: res.analysis || data.analysis,
           analysis_status: res.analysis ? "done" : "transcribed",
           status: res.analysis ? "done" : "transcribed",
           has_transcript: true,
         };
         setData(next);
-        setViewMode("original");
+        setViewMode(res.translated_text ? "both" : "original");
         onUpdated?.(next);
         playSound("save");
       }
@@ -344,10 +355,28 @@ export default function CallTranscriptModal({
             </div>
           </div>
 
-          {analysis.summary && (
+          {(analysis.summary || summaryDetail?.overview || perfObj?.dimensions?.length > 0 || insightsObj) && (
             <div className="rounded-2xl border border-border bg-subtle/40 p-3 text-xs leading-relaxed text-foreground">
-              <div className="mb-1 font-bold text-muted">AI Coaching Summary</div>
-              <p>{analysis.summary}</p>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-muted">AI Coaching Summary &amp; Insights</span>
+                {(perfObj?.dimensions?.length > 0 || summaryDetail) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQa((v) => !v)}
+                    className="cursor-pointer rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-semibold text-brand hover:bg-subtle"
+                  >
+                    {showQa ? "Hide 9-Dimension QA" : "View 9-Dimension Evidence QA"}
+                  </button>
+                )}
+              </div>
+              <p>{summaryDetail?.overview || analysis.summary}</p>
+              {insightsObj && (
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                  {insightsObj.customer_intent && <span className="chip">Intent: {insightsObj.customer_intent}</span>}
+                  {insightsObj.urgency && <span className="chip capitalize">Urgency: {insightsObj.urgency}</span>}
+                  {insightsObj.resolution_status && <span className="chip capitalize">{String(insightsObj.resolution_status).replace(/_/g, " ")}</span>}
+                </div>
+              )}
               {(analysis.strengths?.length > 0 || analysis.objections?.length > 0) && (
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   {analysis.strengths?.length > 0 && (
@@ -364,6 +393,55 @@ export default function CallTranscriptModal({
                   )}
                 </div>
               )}
+              {showQa && (
+                <div className="mt-3 space-y-2 border-t border-border pt-2.5">
+                  {summaryDetail?.action_items?.length > 0 && (
+                    <div className="text-[11px]">
+                      <span className="font-semibold text-foreground">Action Items: </span>
+                      <span className="text-muted">{summaryDetail.action_items.join(" · ")}</span>
+                    </div>
+                  )}
+                  {perfObj?.dimensions?.length > 0 && (
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {perfObj.dimensions.map((dim: any) => (
+                        <div key={dim.dimension} className="rounded-xl border border-border bg-card p-2 text-[11px]">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold capitalize">{String(dim.dimension).replace(/_/g, " ")}</span>
+                            {!dim.insufficient_evidence && typeof dim.score === "number" ? (
+                              <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                {dim.score}
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                                Insufficient
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-muted">{dim.reason}</p>
+                          {Array.isArray(dim.evidence) && dim.evidence[0]?.quote && (
+                            <p className="mt-1 italic text-zinc-500 dark:text-zinc-400">
+                              &ldquo;{dim.evidence[0].quote}&rdquo;
+                              {typeof dim.evidence[0].at_seconds === "number" ? ` [${Math.round(dim.evidence[0].at_seconds)}s]` : ""}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {data?.last_stage === "skipped_short" && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              Auto-transcription skipped because call duration was under minimum threshold (0 AI tokens spent). Click <b>Transcribe &amp; Score</b> below to force transcription.
+            </div>
+          )}
+
+          {data?.pipeline_error && (
+            <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+              Pipeline notice: {data.pipeline_error}
             </div>
           )}
 
@@ -530,7 +608,11 @@ export default function CallTranscriptModal({
             <div className="mt-3 max-h-[45vh] space-y-3 overflow-y-auto pr-1.5">
               {turns.length ? (
                 turns.map((t, i) => {
-                  const isTwo = /2/.test(t.speaker);
+                  const isTwo = /(?:^s2$|2)/i.test(String(t.speaker || "")) || t.role === "customer";
+                  const speakerDisplay =
+                    t.role && t.role !== "unknown"
+                      ? `${t.speaker} (${t.role.charAt(0).toUpperCase() + t.role.slice(1)})`
+                      : t.speaker;
                   const active =
                     syncPlay &&
                     typeof t.start_sec === "number" &&
@@ -542,7 +624,7 @@ export default function CallTranscriptModal({
                   return (
                     <div key={i} className={`flex flex-col ${isTwo ? "items-end" : "items-start"}`}>
                       <span className="mb-1 px-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                        {t.speaker}
+                        {speakerDisplay}
                       </span>
                       <button
                         type="button"

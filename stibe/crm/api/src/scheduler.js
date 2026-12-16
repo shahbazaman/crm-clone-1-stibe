@@ -251,6 +251,31 @@ export async function runAdsAutopilot(tenantId = null) {
   return results;
 }
 
+/** Process transient call-pipeline failures scheduled for queue-level auto-retry. */
+export async function processRetryableCallJobs() {
+  const due = await rows(
+    `SELECT id, tenant_id FROM exotel_call_logs
+     WHERE pipeline_stage = 'failed'
+       AND COALESCE(retry_exhausted, false) = false
+       AND next_retry_at IS NOT NULL
+       AND next_retry_at <= now()
+     ORDER BY next_retry_at ASC
+     LIMIT 5`
+  );
+  if (!due.length) return 0;
+  const { autoTranscribeAndScoreCall } = await import("./routes/calls.js");
+  let retried = 0;
+  for (const job of due) {
+    try {
+      await autoTranscribeAndScoreCall(job.tenant_id, job.id, { score: true, force: false });
+      retried++;
+    } catch {
+      // Failure state & next_retry_at are already updated cleanly inside autoTranscribeAndScoreCall
+    }
+  }
+  return retried;
+}
+
 let timer = null;
 /** Start lightweight background cron inside API when Redis/worker isn't used (e.g. Render Free). */
 export async function startInProcessScheduler() {
@@ -265,6 +290,7 @@ export async function startInProcessScheduler() {
         await checkOverlongBreaks();
         await purgeExpiredTokens();
         await processRecordingRetention();
+        await processRetryableCallJobs();
       });
     } catch (e) {
       console.error("[scheduler]", e.message);

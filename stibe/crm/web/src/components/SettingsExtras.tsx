@@ -298,19 +298,54 @@ export function AutomationsPanel() {
         <input type="checkbox" checked={Boolean(f.auto_transcribe_calls)} onChange={(e) => setF({ ...f, auto_transcribe_calls: e.target.checked })} />
         <span>Auto Speech-to-Text + AI Coaching when Android call audio is uploaded without a transcript</span>
       </label>
-      <Field label="Default Call Transcription Language">
-        <select
-          className="input max-w-56"
-          value={f.default_call_language || "auto"}
-          onChange={(e) => setF({ ...f, default_call_language: e.target.value })}
-        >
-          <option value="auto">Auto-detect (Malayalam / English / others)</option>
-          <option value="ml">Malayalam (ml)</option>
-          <option value="en">English (en)</option>
-          <option value="hi">Hindi (hi)</option>
-          <option value="ta">Tamil (ta)</option>
-          <option value="ar">Arabic (ar)</option>
-        </select>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Default Call Transcription Language">
+          <select
+            className="input"
+            value={f.default_call_language || "auto"}
+            onChange={(e) => setF({ ...f, default_call_language: e.target.value })}
+          >
+            <option value="auto">Auto-detect (Malayalam / English / others)</option>
+            <option value="ml">Malayalam (ml)</option>
+            <option value="en">English (en)</option>
+            <option value="hi">Hindi (hi)</option>
+            <option value="ta">Tamil (ta)</option>
+            <option value="ar">Arabic (ar)</option>
+          </select>
+        </Field>
+        <Field label="Default Auto-Translation Language">
+          <select
+            className="input"
+            value={f.default_translation_language || ""}
+            onChange={(e) => setF({ ...f, default_translation_language: e.target.value })}
+          >
+            <option value="">Off (Keep spoken language only)</option>
+            <option value="English">English</option>
+            <option value="Malayalam">Malayalam</option>
+            <option value="Hindi">Hindi</option>
+            <option value="Tamil">Tamil</option>
+            <option value="Arabic">Arabic</option>
+          </select>
+        </Field>
+        <Field label="Short-Call Skip Threshold (seconds)">
+          <input
+            type="number"
+            className="input"
+            placeholder="10"
+            value={f.min_ai_duration_sec ?? 10}
+            onChange={(e) => setF({ ...f, min_ai_duration_sec: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </Field>
+      </div>
+      <Field label="Organization AI Coaching Prompt Enhancement (optional, max 4,000 chars)">
+        <textarea
+          className="input"
+          rows={2}
+          maxLength={4000}
+          placeholder="Optional domain context (e.g. Study abroad consultancy: emphasize university eligibility, scholarship rules, and fee transparency)."
+          value={f.default_prompt_enhancement || ""}
+          onChange={(e) => setF({ ...f, default_prompt_enhancement: e.target.value })}
+        />
       </Field>
       <div className="flex items-center gap-3">
         <button

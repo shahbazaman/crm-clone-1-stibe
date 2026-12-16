@@ -5,7 +5,7 @@ import { sendTemplate } from "./integrations/whatsapp.js";
 import { ai } from "./integrations/ai.js";
 import { decrypt } from "./crypto.js";
 import { invalidateTenantCache } from "./redis.js";
-import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot, checkOverlongBreaks, purgeExpiredTokens, withAdvisoryLock } from "./scheduler.js";
+import { scanDueReminders, scanInactiveLeads, processScheduledBroadcasts, runAdsAutopilot, checkOverlongBreaks, purgeExpiredTokens, processRetryableCallJobs, withAdvisoryLock } from "./scheduler.js";
 import { autoTranscribeAndScoreCall } from "./routes/calls.js";
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
@@ -86,45 +86,20 @@ const reminderWorker = new Worker(
       const longBreaks = await checkOverlongBreaks();
       const autopilot = await runAdsAutopilot();
       const purgedTokens = await purgeExpiredTokens();
-      return { alerted, nudged, broadcasts, longBreaks, autopilot: autopilot.length, purgedTokens };
+      const retriedCalls = await processRetryableCallJobs();
+      return { alerted, nudged, broadcasts, longBreaks, autopilot: autopilot.length, purgedTokens, retriedCalls };
     });
     return out || { skipped: "lock_held" };
   },
   { connection, concurrency: 1 }
 );
 
-// 4. Async AI call analysis + Whisper STT worker
+// 4. Async AI call analysis + Stage 0-4 audio transcription pipeline worker
 const callWorker = new Worker(
   "call-analysis",
   async (job) => {
-    const { callId, tenantId, transcript, autoTranscribe = false } = job.data;
-    if (autoTranscribe) {
-      return await autoTranscribeAndScoreCall(tenantId, callId, { score: true });
-    }
-    const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tenantId]);
-    if (!c || !transcript) return { skipped: true };
-    const out = await ai(
-      tenantId,
-      [
-        {
-          role: "system",
-          content:
-            'You coach sales counselors. Return JSON: {"score":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
-        },
-        { role: "user", content: transcript },
-      ],
-      { json: true, max: 350, tier: "fast" }
-      [transcript, a, c.id]
-    );
-    await q(
-      "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-      [tenantId, c.agent_id, c.id, a.score, a.conversion_pct, a.sentiment, JSON.stringify(a.strengths || []), JSON.stringify(a.objections || [])]
-    );
-    await logActivity(tenantId, c.lead_id, c.agent_id, "call", "AI Call Analysis completed", a.summary || null, {
-      score: a.score,
-      sentiment: a.sentiment,
-    });
-    return a;
+    const { callId, tenantId, autoTranscribe = false } = job.data;
+    return await autoTranscribeAndScoreCall(tenantId, callId, { score: true, force: false, allowShort: !autoTranscribe });
   },
   { connection, concurrency: 3 }
 );

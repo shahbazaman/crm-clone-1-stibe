@@ -4,8 +4,17 @@ import { rateLimit } from "express-rate-limit";
 import { q, one, rows, wrap, bad, audit, range, logActivity, toCsv, normPhone, getIntegration, getSetting, paginate } from "../util.js";
 import { isManager } from "../auth.js";
 import { clickToCall, countryGroup } from "../integrations/exotel.js";
-import { ai, transcribeAudio } from "../integrations/ai.js";
-import { isR2Configured, createUploadPresignedUrl, getR2ObjectStream } from "../storage.js";
+import { ai, transcribeAudio, runCall2Analysis, translateSegmentsBatch } from "../integrations/ai.js";
+import { validateIngestAudio } from "../audio.js";
+import {
+  formatCompactTranscript,
+  buildCompatAnalysis,
+  isTransientError,
+  scrubSecrets,
+  normalizeIsoLang,
+  langLabelFromIso,
+} from "../intelligence.js";
+import { isR2Configured, createUploadPresignedUrl, getR2ObjectStream, deleteR2Object } from "../storage.js";
 import { recomputeLeadScore } from "../scoring.js";
 import { enqueueJob } from "../redis.js";
 import { sendDialPush } from "../integrations/pushService.js";
@@ -332,6 +341,7 @@ r.get(
        (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
        (c.transcript IS NOT NULL AND c.transcript<>'') has_transcript,
        c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,c.analysis_status,c.analysis,
+       c.pipeline_stage,c.last_stage,c.pipeline_error,c.summary_json,c.insights_json,c.performance_json,c.token_usage,
        c.call_command_id, req_u.full_name AS dial_requested_by,
        l.id lead_id,l.name lead_name,u.full_name agent_name
        FROM exotel_call_logs c
@@ -685,7 +695,9 @@ r.get(
     const data = await rows(
       `SELECT c.id,c.started_at,COALESCE(c.call_method,'exotel') call_method,c.analysis_status status,c.direction,c.outcome,c.duration_sec,
        (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
-       c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,l.id lead_id,l.name lead_name,l.phone,u.full_name agent_name,c.analysis
+       c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,
+       c.pipeline_stage,c.last_stage,c.pipeline_error,c.summary_json,c.insights_json,c.performance_json,c.token_usage,
+       l.id lead_id,l.name lead_name,l.phone,u.full_name agent_name,c.analysis
        FROM exotel_call_logs c
        LEFT JOIN leads l ON l.id=c.lead_id
        LEFT JOIN users u ON u.id=c.agent_id
@@ -738,20 +750,24 @@ r.post(
       if (queued) return res.status(202).json({ ok: true, queued: true, id: c.id });
     }
 
-    const out = await ai(
-      req.user.tid,
-      [
-        {
-          role: "system",
-          content:
-            'You coach sales counselors. Return strict JSON: {"score":0-100,"professional":0-100,"happiness":0-100,"service":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
-        },
-        { role: "user", content: translated_text || transcript },
-      ],
-      { json: true, max: 450, tier: "fast" }
+    const rawTurns = Array.isArray(c.transcript_turns) && c.transcript_turns.length ? c.transcript_turns : buildFallbackTurns(transcript || translated_text || "", []);
+    const compactTranscript = formatCompactTranscript(rawTurns, translated_text || transcript);
+    const customEnhancement = await resolvePromptEnhancement(req.user.tid, c);
+    const call2 = await runCall2Analysis(req.user.tid, {
+      compactTranscript,
+      customEnhancement,
+      turns: rawTurns,
+      rawTranscript: translated_text || transcript,
+    });
+    const a = normalizeScoreObj(buildCompatAnalysis(call2));
+    await q(
+      `UPDATE exotel_call_logs SET
+         analysis=$1, summary_json=$2::jsonb, insights_json=$3::jsonb, performance_json=$4::jsonb,
+         analysis_status='done', pipeline_stage='completed', last_stage='analysis',
+         analyzed_at=now(), pipeline_error=NULL
+       WHERE id=$5`,
+      [a, JSON.stringify(call2.summary), JSON.stringify(call2.insights), JSON.stringify(call2.performance), c.id]
     );
-    const a = normalizeScoreObj(JSON.parse(out));
-    await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [a, c.id]);
     await q(
       "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
       [req.user.tid, c.agent_id, c.id, a.score, a.conversion_pct, a.sentiment, JSON.stringify(a.strengths || []), JSON.stringify(a.objections || [])]
@@ -760,13 +776,20 @@ r.post(
   })
 );
 
-const clampScore = (v, fb = 0) => Math.max(0, Math.min(100, Math.round(Number(v ?? fb) || 0)));
+const clampScore = (v, fb = null) => {
+  if (v === null || v === undefined) return fb;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fb;
+  return Math.max(0, Math.min(100, Math.round(n)));
+};
 
 function normalizeScoreObj(raw = {}) {
-  const professional = clampScore(raw.professional ?? raw.score, 0);
-  const happiness = clampScore(raw.happiness ?? raw.score, 0);
-  const service = clampScore(raw.service ?? raw.score, 0);
-  const score = raw.score !== undefined ? clampScore(raw.score, 0) : Math.round((professional + happiness + service) / 3);
+  const professional = clampScore(raw.professional ?? raw.score, null);
+  const happiness = clampScore(raw.happiness ?? raw.score, null);
+  const service = clampScore(raw.service ?? raw.score, null);
+  const nums = [professional, happiness, service].filter((x) => x !== null);
+  const computedAvg = nums.length ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length) : null;
+  const score = raw.score !== undefined && raw.score !== null ? clampScore(raw.score, computedAvg) : computedAvg;
   return {
     ...raw,
     score,
@@ -783,160 +806,385 @@ function normalizeScoreObj(raw = {}) {
   };
 }
 
+/** Resolve org prompt enhancement in priority order: 1. Call templateId -> 2. User group templateId -> 3. Org default. */
+async function resolvePromptEnhancement(tid, callRow) {
+  const autoCfg = await getSetting(tid, "automation", {});
+  const templates = autoCfg.prompt_templates || {};
+  if (callRow?.prompt_template_id && templates[callRow.prompt_template_id]) {
+    return String(templates[callRow.prompt_template_id]).slice(0, 4000);
+  }
+  if (callRow?.agent_id) {
+    const u = await one("SELECT role, COALESCE(privileges,'{}'::jsonb) privileges FROM users WHERE id=$1 AND tenant_id=$2", [callRow.agent_id, tid]);
+    const groupTid = u?.privileges?.prompt_template_id || autoCfg.group_template_ids?.[u?.role];
+    if (groupTid && templates[groupTid]) return String(templates[groupTid]).slice(0, 4000);
+  }
+  return String(autoCfg.default_prompt_enhancement || "").slice(0, 4000);
+}
+
 function buildFallbackTurns(text = "", segments = []) {
   if (Array.isArray(segments) && segments.length) {
-    return segments.map((s, idx) => ({
-      speaker: idx % 2 === 0 ? "Speaker 1" : "Speaker 2",
-      text: String(s.text || "").trim(),
-      start_sec: Number(s.start_sec || 0),
-      end_sec: Number(s.end_sec || 0),
-    })).filter((t) => t.text);
+    return segments
+      .map((s, idx) => ({
+        speaker: idx % 2 === 0 ? "S1" : "S2",
+        role: idx % 2 === 0 ? "agent" : "customer",
+        text: String(s.text || "").trim(),
+        start_sec: Math.round(Number(s.start_sec || 0) * 100) / 100,
+        end_sec: Math.round(Number(s.end_sec || 0) * 100) / 100,
+      }))
+      .filter((t) => t.text);
   }
   return String(text || "")
     .split(/\n+|(?<=[.!?।])\s+/)
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line, idx) => ({
-      speaker: idx % 2 === 0 ? "Speaker 1" : "Speaker 2",
-      text: line.replace(/^Speaker\s*[12]\s*:\s*/i, ""),
+      speaker: idx % 2 === 0 ? "S1" : "S2",
+      role: idx % 2 === 0 ? "agent" : "customer",
+      text: line.replace(/^(?:Speaker\s*[12]|S[12])\s*:\s*/i, ""),
     }));
 }
 
-/** Download audio from S3/Neon Storage or URL, transcribe in original language, diarize turns, and run AI coaching score. */
+async function fetchAudioBufferForCall(tid, c) {
+  let buffer;
+  let filename = "call.m4a";
+  if (c.recording_key && isR2Configured()) {
+    const obj = await getR2ObjectStream(c.recording_key);
+    if (!obj?.stream) throw Object.assign(bad("Recording object not found in storage", 404), { nonRetryable: true });
+    filename = c.recording_key.split("/").pop() || filename;
+    if (typeof obj.stream.transformToByteArray === "function") {
+      buffer = Buffer.from(await obj.stream.transformToByteArray());
+    } else {
+      const chunks = [];
+      for await (const ch of obj.stream) chunks.push(ch);
+      buffer = Buffer.concat(chunks);
+    }
+  } else if (c.recording_url) {
+    const x = await getIntegration(tid, "exotel");
+    const u = await fetch(c.recording_url, {
+      signal: AbortSignal.timeout(45_000),
+      headers: x.api_key ? { Authorization: "Basic " + Buffer.from(`${x.api_key}:${x.api_token}`).toString("base64") } : {},
+    });
+    if (!u.ok) throw bad(`Failed to download call audio HTTP ${u.status}`, u.status >= 500 ? 502 : u.status);
+    buffer = Buffer.from(await u.arrayBuffer());
+  } else {
+    throw Object.assign(bad("Object storage is not configured", 412), { nonRetryable: true });
+  }
+  return { buffer, filename };
+}
+
+/**
+ * Idempotent 4-Stage Pipeline:
+ * Stage 0: Ingest magic-byte + duration check + Short-call cost gate
+ * Stage 1 & 2: FFmpeg FLAC DSP + Whisper/Gemini Call-1 verbatim transcription (persisted immediately)
+ * Stage 3: Concurrent Call-2 merged JSON (Summary + Insights + Evidence-Verified QA) + optional translation
+ * Stage 4: Token accounting, error scrubbing, and auto-retry scheduling
+ */
 export async function autoTranscribeAndScoreCall(tid, callId, { score = true, force = false, allowShort = false, language } = {}) {
   const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tid]);
   if (!c) throw bad("Call not found", 404);
-  if (!c.transcript && !c.recording_key && !c.recording_url) throw bad("No audio recording attached to this call", 400);
+  if (!c.transcript && !c.recording_key && !c.recording_url) {
+    throw Object.assign(bad("No audio recording attached to this call", 400), { nonRetryable: true });
+  }
 
   const autoCfg = await getSetting(tid, "automation", {});
   const chosenLang = language || autoCfg.default_call_language || "auto";
+  const minDurationSec = Number(autoCfg.min_ai_duration_sec ?? process.env.MIN_AI_DURATION_SEC ?? 10);
+  const defaultTranslationLang = String(autoCfg.default_translation_language || "").trim();
+  const deleteAudioOnSuccess = process.env.DELETE_AUDIO_ON_SUCCESS === "true";
 
-  let transcriptText = c.transcript || "";
-  let detectedLang = c.transcript_language || "Unknown";
-  let turns = Array.isArray(c.transcript_turns) ? c.transcript_turns : [];
-  let segments = [];
+  // Idempotency short-circuit when everything requested already succeeded
+  if (
+    !force &&
+    c.pipeline_stage === "completed" &&
+    c.transcript &&
+    (!score || (c.summary_json && c.performance_json && c.analysis_status === "done"))
+  ) {
+    return {
+      ok: true,
+      id: c.id,
+      provider: "cached",
+      transcript: c.transcript,
+      transcript_language: c.transcript_language || "Unknown",
+      transcript_turns: Array.isArray(c.transcript_turns) ? c.transcript_turns : [],
+      translated_text: c.translated_text || null,
+      translated_language: c.translated_language || null,
+      summary_json: c.summary_json || null,
+      insights_json: c.insights_json || null,
+      performance_json: c.performance_json || null,
+      analysis: c.analysis || null,
+    };
+  }
+
+  await q("UPDATE exotel_call_logs SET pipeline_stage='processing', pipeline_error=NULL WHERE id=$1 AND tenant_id=$2", [c.id, tid]);
+
+  let tokenAcc = { ...(c.token_usage || {}), promptTokens: Number(c.token_usage?.promptTokens || 0), outputTokens: Number(c.token_usage?.outputTokens || 0) };
+  let transcriptText = force ? "" : c.transcript || "";
+  let detectedLang = force ? "Unknown" : c.transcript_language || "Unknown";
+  let detectedIso = normalizeIsoLang(detectedLang);
+  let turns = force ? [] : Array.isArray(c.transcript_turns) ? c.transcript_turns : [];
+  let translatedText = force ? null : c.translated_text || null;
+  let translatedLang = force ? null : c.translated_language || null;
   let provider = "cached";
 
-  if (!transcriptText || force) {
-    if (!allowShort && Number(c.duration_sec || 0) > 0 && Number(c.duration_sec) < 10) {
-      return { ok: true, skipped: true, reason: "Call shorter than 10s", id: c.id };
-    }
-    let buffer;
-    let filename = "call.m4a";
-    let mimeType = "audio/mp4";
-    if (c.recording_key && isR2Configured()) {
-      const obj = await getR2ObjectStream(c.recording_key);
-      if (!obj?.stream) throw bad("Recording object not found in storage", 404);
-      mimeType = obj.contentType || mimeType;
-      filename = c.recording_key.split("/").pop() || filename;
-      if (typeof obj.stream.transformToByteArray === "function") {
-        buffer = Buffer.from(await obj.stream.transformToByteArray());
-      } else {
-        const chunks = [];
-        for await (const ch of obj.stream) chunks.push(ch);
-        buffer = Buffer.concat(chunks);
-      }
-    } else if (c.recording_url) {
-      const x = await getIntegration(tid, "exotel");
-      const u = await fetch(c.recording_url, {
-        signal: AbortSignal.timeout(45_000),
-        headers: x.api_key ? { Authorization: "Basic " + Buffer.from(`${x.api_key}:${x.api_token}`).toString("base64") } : {},
-      });
-      if (!u.ok) throw bad("Failed to download call audio", 502);
-      mimeType = u.headers.get("content-type") || mimeType;
-      buffer = Buffer.from(await u.arrayBuffer());
-    } else {
-      throw bad("Object storage is not configured", 412);
-    }
-
-    const stt = await transcribeAudio(tid, {
-      buffer,
-      filename,
-      mimeType,
-      durationSec: Number(c.duration_sec || 0),
-      language: chosenLang,
-    });
-    transcriptText = stt.text;
-    detectedLang = stt.language || "Unknown";
-    segments = stt.segments || [];
-    turns = Array.isArray(stt.turns) && stt.turns.length ? stt.turns : [];
-    provider = stt.provider;
-
-    if (!turns.length && transcriptText) {
-      try {
-        const segHint = segments.length ? JSON.stringify(segments) : transcriptText;
-        const diarized = await ai(
-          tid,
-          [
-            {
-              role: "system",
-              content:
-                'Split this phone call transcript into alternating "Speaker 1" and "Speaker 2" conversational turns WITHOUT translating, omitting, summarizing, or changing a single word or script. Keep every word verbatim in the original script/language and preserve start_sec/end_sec if provided. Detect primary language name (e.g., "Malayalam", "English", "Hindi", "Tamil", "Arabic"). Return strict JSON: {"language":string,"turns":[{"speaker":"Speaker 1"|"Speaker 2","text":string,"start_sec":number,"end_sec":number}]}',
-            },
-            { role: "user", content: segHint },
-          ],
-          { json: true, max: 4096, tier: "default" }
+  try {
+    // Stage 0 + 1 + 2: Only run when Call-1 transcript is missing or forced
+    if (!transcriptText || !turns.length) {
+      const skipShortCall = async (durSecVal) => {
+        await q(
+          `UPDATE exotel_call_logs SET
+             pipeline_stage='completed', last_stage='skipped_short', analysis_status='skipped_short',
+             next_retry_at=NULL, retry_exhausted=false, pipeline_error=NULL
+           WHERE id=$1 AND tenant_id=$2`,
+          [c.id, tid]
         );
-        const dp = JSON.parse(diarized);
-        const candidateTurns = Array.isArray(dp.turns) ? dp.turns.filter((t) => t?.text) : [];
-        const origLen = transcriptText.replace(/\s+/g, "").length;
-        const diarizedLen = candidateTurns.map((t) => String(t.text || "")).join("").replace(/\s+/g, "").length;
-        if (candidateTurns.length && diarizedLen >= origLen * 0.85) {
-          turns = candidateTurns;
+        if (deleteAudioOnSuccess && c.recording_key && isR2Configured()) {
+          await deleteR2Object(c.recording_key).catch(() => {});
+          await q("UPDATE exotel_call_logs SET recording_key=NULL, recording_url=NULL WHERE id=$1", [c.id]).catch(() => {});
         }
-        if (dp.language && detectedLang === "Unknown") detectedLang = dp.language;
-      } catch {
-        turns = buildFallbackTurns(transcriptText, segments);
+        return {
+          ok: true,
+          skipped: true,
+          lastStage: "skipped_short",
+          reason: `Call duration (${durSecVal}s) below MIN_AI_DURATION_SEC (${minDurationSec}s)`,
+          id: c.id,
+        };
+      };
+
+      const dbDur = Number(c.duration_sec || 0);
+      if (!allowShort && dbDur > 0 && dbDur < minDurationSec) {
+        return await skipShortCall(dbDur);
       }
+
+      const { buffer, filename } = await fetchAudioBufferForCall(tid, c);
+      const validated = await validateIngestAudio(buffer, { hintedDurationSec: dbDur });
+      const effectiveDuration = validated.durationSec || dbDur;
+
+      if (effectiveDuration > 0 && Math.round(effectiveDuration) !== dbDur) {
+        await q("UPDATE exotel_call_logs SET duration_sec=GREATEST(COALESCE(duration_sec,0), $1) WHERE id=$2", [
+          Math.round(effectiveDuration),
+          c.id,
+        ]).catch(() => {});
+      }
+
+      // Stage 0.4: Short-Call Skip Gate after metadata duration parse (0 AI tokens)
+      if (!allowShort && effectiveDuration > 0 && effectiveDuration < minDurationSec) {
+        return await skipShortCall(effectiveDuration);
+      }
+
+      const stt = await transcribeAudio(tid, {
+        buffer,
+        filename,
+        mimeType: validated.mimeType,
+        ext: validated.ext,
+        durationSec: effectiveDuration,
+        language: chosenLang,
+      });
+      transcriptText = stt.text;
+      detectedIso = stt.isoLanguage || normalizeIsoLang(stt.language);
+      detectedLang = stt.language || langLabelFromIso(detectedIso);
+      turns = Array.isArray(stt.turns) && stt.turns.length ? stt.turns : [];
+      const segments = stt.segments || [];
+      provider = stt.provider;
+
+      if (stt.tokens) {
+        tokenAcc.promptTokens += Number(stt.tokens.promptTokens || 0);
+        tokenAcc.outputTokens += Number(stt.tokens.outputTokens || 0);
+        tokenAcc.call1Tokens = stt.tokens;
+      }
+
+      // Diarize raw Whisper segments into S1/S2 turns ONLY if provider didn't already supply turns, preserving >= 85% text
+      if (!turns.length && transcriptText) {
+        try {
+          const segHint = segments.length ? JSON.stringify(segments) : transcriptText;
+          const diarized = await ai(
+            tid,
+            [
+              {
+                role: "system",
+                content:
+                  'Split this phone call transcript into alternating "S1" and "S2" conversational turns WITHOUT translating, omitting, summarizing, or changing a single word or script. Keep every word verbatim in the original script/language and preserve start_sec/end_sec if provided. Return strict JSON: {"turns":[{"speaker":"S1"|"S2","role":"agent"|"customer","text":string,"start_sec":number,"end_sec":number}]}',
+              },
+              { role: "user", content: segHint },
+            ],
+            { json: true, max: 4096, tier: "default" }
+          );
+          const dp = JSON.parse(diarized);
+          const candidateTurns = Array.isArray(dp.turns) ? dp.turns.filter((t) => t?.text) : [];
+          const origLen = transcriptText.replace(/\s+/g, "").length;
+          const diarizedLen = candidateTurns.map((t) => String(t.text || "")).join("").replace(/\s+/g, "").length;
+          if (candidateTurns.length && diarizedLen >= origLen * 0.85) {
+            turns = candidateTurns;
+          }
+        } catch {
+          // Fall back to full lossless segments below
+        }
+      }
+      if (!turns.length) turns = buildFallbackTurns(transcriptText, segments);
+
+      // Persist Call-1 Transcript immediately before Call 2
+      await q(
+        `UPDATE exotel_call_logs SET
+           transcript=$1, transcript_language=$2, transcript_turns=$3::jsonb,
+           translated_text=CASE WHEN $4 THEN NULL ELSE translated_text END,
+           translated_language=CASE WHEN $4 THEN NULL ELSE translated_language END,
+           pipeline_stage='transcription_completed', last_stage='transcription',
+           analysis_status=CASE WHEN analysis_status IN ('none','failed','skipped_short') THEN 'transcribed' ELSE analysis_status END,
+           token_usage=$5::jsonb
+         WHERE id=$6 AND tenant_id=$7`,
+        [transcriptText, detectedLang, JSON.stringify(turns), Boolean(force), JSON.stringify(tokenAcc), c.id, tid]
+      );
     }
-    if (!turns.length) turns = buildFallbackTurns(transcriptText, segments);
+
+    // Stage 3: Concurrent Call-2 Merged Analysis (strictly text-only) + Optional Translation
+    const compactTranscript = formatCompactTranscript(turns, transcriptText);
+    const needsAnalysis = Boolean(score && transcriptText && (force || !c.summary_json || !c.performance_json || c.analysis_status !== "done"));
+    const targetIso = defaultTranslationLang ? normalizeIsoLang(defaultTranslationLang) : "";
+    const needsTranslation = Boolean(
+      defaultTranslationLang &&
+        targetIso !== detectedIso &&
+        turns.length &&
+        (force || !translatedText)
+    );
+
+    const customEnhancement = needsAnalysis ? await resolvePromptEnhancement(tid, c) : "";
+
+    const [call2Result, translationResult] = await Promise.all([
+      needsAnalysis ? runCall2Analysis(tid, { compactTranscript, customEnhancement, turns, rawTranscript: transcriptText }) : Promise.resolve(null),
+      needsTranslation ? translateSegmentsBatch(tid, turns, defaultTranslationLang) : Promise.resolve(null),
+    ]);
+
+    if (translationResult) {
+      turns = translationResult.translatedTurns;
+      translatedText = translationResult.translatedText;
+      translatedLang = defaultTranslationLang;
+      tokenAcc.promptTokens += Number(translationResult.tokens.promptTokens || 0);
+      tokenAcc.outputTokens += Number(translationResult.tokens.outputTokens || 0);
+    }
+
+    let analysis = c.analysis || null;
+    let summaryJson = c.summary_json || null;
+    let insightsJson = c.insights_json || null;
+    let performanceJson = c.performance_json || null;
+
+    if (call2Result) {
+      summaryJson = call2Result.summary;
+      insightsJson = call2Result.insights;
+      performanceJson = call2Result.performance;
+      analysis = normalizeScoreObj(buildCompatAnalysis(call2Result));
+      // Record Call-2 merged token usage once (0 on Summary)
+      tokenAcc.promptTokens += Number(call2Result.tokens.promptTokens || 0);
+      tokenAcc.outputTokens += Number(call2Result.tokens.outputTokens || 0);
+      tokenAcc.call2Tokens = call2Result.tokens;
+    }
+
+    const finalLastStage = call2Result ? "analysis" : translationResult ? "translation" : "transcription";
+    const finalAnalysisStatus = call2Result ? "done" : c.analysis_status === "done" ? "done" : "transcribed";
 
     await q(
       `UPDATE exotel_call_logs SET
-         transcript=$1,
-         transcript_language=$2,
-         transcript_turns=$3::jsonb,
-         translated_text=CASE WHEN $4 THEN NULL ELSE translated_text END,
-         translated_language=CASE WHEN $4 THEN NULL ELSE translated_language END,
-         analysis_status=CASE WHEN analysis_status='none' THEN 'transcribed' ELSE analysis_status END
-       WHERE id=$5`,
-      [transcriptText, detectedLang, JSON.stringify(turns), Boolean(force), c.id]
-    );
-  } else if (!turns.length && transcriptText) {
-    turns = buildFallbackTurns(transcriptText, []);
-  }
-
-  let analysis = null;
-  if (score && transcriptText) {
-    const out = await ai(
-      tid,
+         transcript_turns=$1::jsonb,
+         translated_text=$2,
+         translated_language=$3,
+         analysis=$4,
+         summary_json=$5::jsonb,
+         insights_json=$6::jsonb,
+         performance_json=$7::jsonb,
+         analysis_status=$8,
+         analyzed_at=CASE WHEN $9 THEN now() ELSE analyzed_at END,
+         pipeline_stage='completed',
+         last_stage=$10,
+         next_retry_at=NULL,
+         retry_exhausted=false,
+         pipeline_error=NULL,
+         token_usage=$11::jsonb
+       WHERE id=$12 AND tenant_id=$13`,
       [
-        {
-          role: "system",
-          content:
-            'You coach sales counselors. Evaluate the call transcript and return strict JSON: {"score":0-100,"professional":0-100,"happiness":0-100,"service":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}. Provide concise English strengths/objections/summary even if transcript is Malayalam or another language.',
-        },
-        { role: "user", content: turns.length ? turns.map((t) => `${t.speaker}: ${t.text}`).join("\n") : transcriptText },
-      ],
-      { json: true, max: 450, tier: "fast" }
+        JSON.stringify(turns),
+        translatedText,
+        translatedLang,
+        analysis,
+        summaryJson ? JSON.stringify(summaryJson) : null,
+        insightsJson ? JSON.stringify(insightsJson) : null,
+        performanceJson ? JSON.stringify(performanceJson) : null,
+        finalAnalysisStatus,
+        Boolean(call2Result),
+        finalLastStage,
+        JSON.stringify(tokenAcc),
+        c.id,
+        tid,
+      ]
     );
-    analysis = normalizeScoreObj(JSON.parse(out));
-    await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [analysis, c.id]);
-    await q(
-      "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-      [c.tenant_id || tid, c.agent_id, c.id, analysis.score, analysis.conversion_pct, analysis.sentiment, JSON.stringify(analysis.strengths || []), JSON.stringify(analysis.objections || [])]
-    );
-  }
 
-  return {
-    ok: true,
-    id: c.id,
-    provider,
-    transcript: transcriptText,
-    transcript_language: detectedLang,
-    transcript_turns: turns,
-    analysis,
-  };
+    if (call2Result && analysis) {
+      await q(
+        "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+        [
+          c.tenant_id || tid,
+          c.agent_id,
+          c.id,
+          analysis.score,
+          analysis.conversion_pct,
+          analysis.sentiment,
+          JSON.stringify(analysis.strengths || []),
+          JSON.stringify(analysis.objections || []),
+        ]
+      );
+    }
+
+    if (deleteAudioOnSuccess && c.recording_key && isR2Configured()) {
+      await deleteR2Object(c.recording_key).catch(() => {});
+      await q("UPDATE exotel_call_logs SET recording_key=NULL, recording_url=NULL WHERE id=$1", [c.id]).catch(() => {});
+    }
+
+    return {
+      ok: true,
+      id: c.id,
+      provider,
+      pipeline_stage: "completed",
+      last_stage: finalLastStage,
+      transcript: transcriptText,
+      transcript_language: detectedLang,
+      transcript_turns: turns,
+      translated_text: translatedText,
+      translated_language: translatedLang,
+      summary_json: summaryJson,
+      insights_json: insightsJson,
+      performance_json: performanceJson,
+      token_usage: tokenAcc,
+      analysis,
+    };
+  } catch (err) {
+    const cleanMsg = scrubSecrets(err?.message || "Pipeline failed");
+    const transient = isTransientError(err);
+    const autoRetryMax = Math.max(1, Number(process.env.AUTO_RETRY_MAX ?? 5));
+    const autoRetryIntervalSec = Math.max(10, Number(process.env.AUTO_RETRY_INTERVAL_SEC ?? 300));
+    const nextCount = Number(c.retry_count || 0) + 1;
+    const exhausted = !transient || nextCount >= autoRetryMax;
+
+    await q(
+      `UPDATE exotel_call_logs SET
+         pipeline_stage='failed',
+         analysis_status=CASE WHEN analysis_status IN ('none','queued') THEN 'failed' ELSE analysis_status END,
+         retry_count=$1,
+         retry_exhausted=$2,
+         next_retry_at=CASE WHEN $2 THEN NULL ELSE now() + ($3 || ' seconds')::interval END,
+         pipeline_error=$4
+       WHERE id=$5 AND tenant_id=$6`,
+      [nextCount, exhausted, String(autoRetryIntervalSec), cleanMsg, c.id, tid]
+    ).catch(() => {});
+
+    if (exhausted && transient) {
+      const admins = await rows("SELECT id FROM users WHERE tenant_id=$1 AND is_active AND role IN ('admin','sub_admin')", [tid]).catch(() => []);
+      for (const adm of admins) {
+        await q(
+          "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/reports?tab=call-analysis')",
+          [tid, adm.id, "Call transcription retries exhausted", `Call ${c.id.slice(0, 8)} failed after ${nextCount} attempts: ${cleanMsg.slice(0, 140)}`]
+        ).catch(() => {});
+      }
+    }
+
+    throw Object.assign(new Error(cleanMsg), { status: err?.status || 502 });
+  }
 }
 
 r.post(
@@ -962,40 +1210,20 @@ r.post(
     }
     const targetLanguage = String(req.body?.targetLanguage || "English").trim().slice(0, 40) || "English";
     const sourceTurns =
-      Array.isArray(c.transcript_turns) && c.transcript_turns.length
-        ? c.transcript_turns
-        : buildFallbackTurns(c.transcript, []);
+      Array.isArray(c.transcript_turns) && c.transcript_turns.length ? c.transcript_turns : buildFallbackTurns(c.transcript, []);
 
-    const out = await ai(
-      req.user.tid,
-      [
-        {
-          role: "system",
-          content: `Translate every speaker turn accurately into natural ${targetLanguage}. Keep speaker labels and order unchanged. Return strict JSON: {"turns":[{"speaker":"Speaker 1"|"Speaker 2","translated":string}]}`,
-        },
-        { role: "user", content: JSON.stringify(sourceTurns.map((t) => ({ speaker: t.speaker, text: t.text }))) },
-      ],
-      { json: true, max: 1400, tier: "default" }
-    );
-    const parsed = JSON.parse(out);
-    const trList = Array.isArray(parsed.turns) ? parsed.turns : [];
-    const updatedTurns = sourceTurns.map((t, idx) => ({
-      ...t,
-      translated: String(trList[idx]?.translated || t.translated || t.text || "").trim(),
-    }));
-    const translatedText = updatedTurns.map((t) => `${t.speaker}: ${t.translated}`).join("\n");
-
+    const tr = await translateSegmentsBatch(req.user.tid, sourceTurns, targetLanguage);
     await q(
       "UPDATE exotel_call_logs SET translated_text=$1, translated_language=$2, transcript_turns=$3::jsonb WHERE id=$4 AND tenant_id=$5",
-      [translatedText, targetLanguage, JSON.stringify(updatedTurns), c.id, req.user.tid]
+      [tr.translatedText, targetLanguage, JSON.stringify(tr.translatedTurns), c.id, req.user.tid]
     );
     res.json({
       ok: true,
       id: c.id,
       transcript_language: c.transcript_language || "Unknown",
       translated_language: targetLanguage,
-      translated_text: translatedText,
-      transcript_turns: updatedTurns,
+      translated_text: tr.translatedText,
+      transcript_turns: tr.translatedTurns,
     });
   })
 );

@@ -374,6 +374,141 @@ export const CALL2_SCHEMA = z.object({
   performance: PERFORMANCE_SCHEMA,
 });
 
+function toStr(v, fb = "") {
+  if (v === null || v === undefined) return fb;
+  if (Array.isArray(v)) return v.map((x) => String(x || "").trim()).filter(Boolean).join("; ") || fb;
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v).trim();
+}
+
+function toStrArr(v) {
+  if (!v) return [];
+  if (Array.isArray(v)) return v.map((x) => toStr(x)).filter(Boolean);
+  const s = toStr(v);
+  return s ? [s] : [];
+}
+
+function toOptScore(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function normEnum(val, map, fallback) {
+  const k = String(val || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!k) return fallback;
+  if (map[k]) return map[k];
+  for (const [pattern, target] of Object.entries(map)) {
+    if (k.includes(pattern)) return target;
+  }
+  return fallback;
+}
+
+/** Coerce harmless LLM formatting quirks (arrays in strings, non-canonical enum labels, string numbers) before Zod parse. */
+export function normalizeCall2Raw(raw = {}) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const s = r.summary && typeof r.summary === "object" ? r.summary : {};
+  const ins = r.insights && typeof r.insights === "object" ? r.insights : {};
+  const perf = r.performance && typeof r.performance === "object" ? r.performance : {};
+
+  const summary = {
+    overview: toStr(s.overview, "Call summary."),
+    key_points: toStrArr(s.key_points),
+    customer_requirements: toStrArr(s.customer_requirements),
+    decisions: toStrArr(s.decisions),
+    action_items: toStrArr(s.action_items),
+    follow_up_suggestions: toStrArr(s.follow_up_suggestions),
+    important_events: toStrArr(s.important_events),
+    outcome: toStr(s.outcome, ""),
+    key_highlights: toStrArr(s.key_highlights),
+    keywords: toStrArr(s.keywords),
+  };
+
+  const insights = {
+    call_type: normEnum(ins.call_type, { personal: "personal", private: "personal", work: "work", business: "work", sales: "work", unknown: "unknown" }, "work"),
+    sentiment: normEnum(ins.sentiment, { positive: "positive", happy: "positive", neutral: "neutral", mixed: "neutral", negative: "negative", angry: "negative" }, "neutral"),
+    customer_intent: toStr(ins.customer_intent, ""),
+    topics: toStrArr(ins.topics),
+    customer_concerns: toStrArr(ins.customer_concerns),
+    urgency: normEnum(ins.urgency, { low: "low", medium: "medium", normal: "medium", moderate: "medium", high: "high", urgent: "high", critical: "high" }, "medium"),
+    resolution_status: normEnum(
+      ins.resolution_status,
+      {
+        resolved: "resolved",
+        completed: "resolved",
+        closed: "resolved",
+        done: "resolved",
+        unresolved: "unresolved",
+        open: "unresolved",
+        follow_up_needed: "follow_up_needed",
+        follow_up: "follow_up_needed",
+        followup: "follow_up_needed",
+        pending: "follow_up_needed",
+        callback: "follow_up_needed",
+        scheduled: "follow_up_needed",
+        in_progress: "follow_up_needed",
+        unknown: "unknown",
+      },
+      "unknown"
+    ),
+    recommended_actions: toStrArr(ins.recommended_actions),
+    risk_indicators: toStrArr(ins.risk_indicators),
+  };
+
+  let rawDims = [];
+  if (Array.isArray(perf.dimensions)) {
+    rawDims = perf.dimensions;
+  } else if (perf.dimensions && typeof perf.dimensions === "object") {
+    rawDims = Object.entries(perf.dimensions).map(([k, v]) => ({ ...(v && typeof v === "object" ? v : {}), dimension: k }));
+  }
+
+  const dimensions = rawDims
+    .map((d) => {
+      if (!d || typeof d !== "object") return null;
+      const dimKey = String(d.dimension || d.name || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+      if (!PERFORMANCE_DIMENSIONS.includes(dimKey)) return null;
+      const score = toOptScore(d.score);
+      const insuff = typeof d.insufficient_evidence === "boolean" ? d.insufficient_evidence : score === null;
+      const rawEv = Array.isArray(d.evidence) ? d.evidence : d.evidence ? [d.evidence] : [];
+      const evidence = rawEv
+        .slice(0, 5)
+        .map((ev) => {
+          if (typeof ev === "string") return { quote: ev.trim() };
+          if (ev && typeof ev === "object" && toStr(ev.quote)) {
+            const sec = Number(ev.at_seconds);
+            return { quote: toStr(ev.quote), ...(Number.isFinite(sec) ? { at_seconds: sec } : {}) };
+          }
+          return null;
+        })
+        .filter(Boolean);
+      return {
+        dimension: dimKey,
+        insufficient_evidence: insuff,
+        score: insuff ? null : score,
+        reason: toStr(d.reason, insuff ? "Insufficient evidence." : "Evaluated from transcript."),
+        evidence,
+      };
+    })
+    .filter(Boolean);
+
+  const hlRaw = perf.headline && typeof perf.headline === "object" ? perf.headline : undefined;
+  const performance = {
+    dimensions,
+    ...(hlRaw
+      ? {
+          headline: {
+            professional: toOptScore(hlRaw.professional),
+            happiness: toOptScore(hlRaw.happiness),
+            service: toOptScore(hlRaw.service),
+          },
+        }
+      : {}),
+  };
+
+  return { summary, insights, performance };
+}
+
 /** Strip Gemini compiler-rejected JSON schema constraint keywords before sending. */
 export function sanitizeSchemaForGemini(node) {
   if (Array.isArray(node)) return node.map(sanitizeSchemaForGemini);
@@ -406,9 +541,9 @@ export function formatCompactTranscript(turns = [], fallbackText = "") {
 
 export function buildCall2SystemPrompt(customEnhancement = "") {
   const base = `Analyze this business phone call and return one compact JSON object with three sections (no verbose prose or filler):
-1. summary: structured notes (overview <= 2 sentences; concise <= 10-word bullets in key_points, customer_requirements, decisions, action_items, follow_up_suggestions, important_events, outcome, key_highlights, keywords). Leave arrays empty when nothing applies.
-2. insights: call_type (personal vs work), sentiment, customer_intent (<= 10 words), topics, customer_concerns, urgency, resolution_status, recommended_actions (<= 10 words each), risk_indicators.
-3. performance: evaluate the AGENT across fixed dimensions (0-100): communication_clarity, professionalism, empathy, active_listening, responsiveness, product_knowledge, customer_handling, follow_up_quality, conversation_management. Each scored dimension MUST include 1 short verbatim quote from the transcript (<= 12 words, exact match, with at_seconds if shown) and a <= 12-word reason. If the call lacks enough evidence for a dimension, set insufficient_evidence=true and omit score; missing evidence is NOT poor performance. Give headline scores (professional, happiness, service) only when supported. AI-generated assessment, not objective fact.
+1. summary: {"overview": string (<=2 sentences), "key_points": string[], "customer_requirements": string[], "decisions": string[], "action_items": string[], "follow_up_suggestions": string[], "important_events": string[], "outcome": string (single short sentence, NOT an array), "key_highlights": string[], "keywords": string[]}. Leave arrays empty when nothing applies.
+2. insights: {"call_type": "personal"|"work"|"unknown", "sentiment": "positive"|"neutral"|"negative", "customer_intent": string (<=10 words), "topics": string[], "customer_concerns": string[], "urgency": "low"|"medium"|"high", "resolution_status": "resolved"|"unresolved"|"follow_up_needed"|"unknown", "recommended_actions": string[], "risk_indicators": string[]}.
+3. performance: {"dimensions": [{"dimension": one of communication_clarity|professionalism|empathy|active_listening|responsiveness|product_knowledge|customer_handling|follow_up_quality|conversation_management, "insufficient_evidence": boolean, "score": 0-100 or null, "reason": string (<=12 words), "evidence": [{"quote": verbatim <=12 words, "at_seconds": number}]}], "headline": {"professional": 0-100, "happiness": 0-100, "service": 0-100}}. Each scored dimension MUST include 1 short verbatim quote from the transcript (<=12 words, exact match, with at_seconds if shown). If evidence is missing, set insufficient_evidence=true and omit score; missing evidence is NOT poor performance. Give headline scores only when supported. AI-generated assessment, not objective fact.
 Base every field strictly on the transcript.
 
 ${INJECTION_GUARD}`;

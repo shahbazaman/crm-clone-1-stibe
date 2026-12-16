@@ -14,6 +14,8 @@ import {
   formatCompactTranscript,
   sanitizeSchemaForGemini,
   verifyPerformanceEvidence,
+  CALL2_SCHEMA,
+  normalizeCall2Raw,
   scrubSecrets,
   isTransientError,
 } from "../src/intelligence.js";
@@ -157,6 +159,26 @@ const evNone = verifyPerformanceEvidence(
   parsedPt.text
 );
 ok("deriveHeadline returns undefined when zero dimensions are verified", evNone.headline.professional === undefined && evNone.headline.service === undefined, evNone.headline);
+
+const coercedCall2 = CALL2_SCHEMA.parse(
+  normalizeCall2Raw({
+    summary: { overview: "Customer asked for fee details.", outcome: ["Follow up scheduled", "Brochure sent"], key_points: null },
+    insights: { call_type: "Business", sentiment: "Positive", resolution_status: "Follow-up pending", urgency: "High" },
+    performance: {
+      dimensions: [{ dimension: "Communication Clarity", score: "82", reason: "Clear tone", evidence: ["ഹലോ സർ"] }],
+      headline: { professional: "82", happiness: null, service: 75 },
+    },
+  })
+);
+ok(
+  "normalizeCall2Raw coerces array outcome, resolution_status synonyms & string scores",
+  coercedCall2.summary.outcome === "Follow up scheduled; Brochure sent" &&
+    coercedCall2.insights.resolution_status === "follow_up_needed" &&
+    coercedCall2.insights.call_type === "work" &&
+    coercedCall2.performance.dimensions[0].dimension === "communication_clarity" &&
+    coercedCall2.performance.dimensions[0].score === 82,
+  coercedCall2
+);
 
 // Stage 4 scrubbing & transient vs non-transient classifier
 const scrubbed = scrubSecrets("fail https://x.test?key=AIzaSyDummySecret123456&X-Amz-Signature=deadbeef Bearer sk-ant123456789012 gsk_secretkey123456");

@@ -53,7 +53,12 @@ export default function AudioPlayer({
 
   if (!src) {
     return (
-      <button type="button" disabled={loading} className="btn btn-ghost mt-1 text-xs" onClick={loadAndPlay}>
+      <button
+        type="button"
+        disabled={loading}
+        className="btn btn-ghost h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
+        onClick={loadAndPlay}
+      >
         <Play size={12} />
         <span>{loading ? "Loading…" : err || "Load recording"}</span>
       </button>
@@ -63,7 +68,7 @@ export default function AudioPlayer({
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-subtle/40 px-2.5 py-1.5 text-xs">
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-subtle/40 px-2.5 py-1.5 text-xs">
       <audio
         ref={audioRef}
         src={src}

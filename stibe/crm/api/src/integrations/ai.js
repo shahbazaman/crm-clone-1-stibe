@@ -1,4 +1,5 @@
 import { getIntegration, platform, getSetting, q, one } from "../util.js";
+import { enhanceCallAudio } from "../audio.js";
 
 const PLAN_AI_LIMITS = {
   basic: { soft_calls_day: 250, hard_calls_day: 400, soft_stt_sec_day: 1800, hard_stt_sec_day: 3600 },
@@ -286,7 +287,45 @@ function titleCaseLang(raw) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Transcribe audio buffer via Gemini Flash audio (if configured), Groq Whisper v3, or OpenAI Whisper. */
+const WHISPER_HALLUCINATION_RE =
+  /calls are mainly malayalam|verbatim phone call transcript|do not substitute tamil script|malayalam phone call transcript|thank you for watching|thanks for watching|please subscribe|subtitles by|amara\.org/i;
+
+const MALAYALAM_ANCHOR = "ഹലോ, നമസ്കാരം.";
+
+/** Detect known Whisper silence/prompt hallucinations or pathological repetition loops. */
+export function isWhisperHallucination(text = "") {
+  const s = String(text || "").trim();
+  if (!s) return true;
+  if (WHISPER_HALLUCINATION_RE.test(s)) return true;
+  const cleaned = s.replace(/[.,!?।\s]+/g, "");
+  if (cleaned === MALAYALAM_ANCHOR.replace(/[.,!?।\s]+/g, "")) return true;
+  const words = s.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length >= 10) {
+    const uniq = new Set(words);
+    if (uniq.size <= 2) return true;
+  }
+  return false;
+}
+
+function extractJsonObject(raw = "{}") {
+  const s = String(raw || "{}").trim();
+  const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : s;
+  const first = candidate.indexOf("{");
+  const last = candidate.lastIndexOf("}");
+  if (first >= 0 && last > first) return JSON.parse(candidate.slice(first, last + 1));
+  return JSON.parse(candidate);
+}
+
+function openRouterAudioFormat(mimeType = "", filename = "") {
+  const m = `${mimeType} ${filename}`.toLowerCase();
+  if (m.includes("wav")) return "wav";
+  if (m.includes("mp3") || m.includes("mpeg")) return "mp3";
+  if (m.includes("ogg") || m.includes("opus")) return "ogg";
+  return "m4a";
+}
+
+/** Transcribe audio buffer (with ffmpeg denoising & boost) via Gemini, OpenRouter Gemini, Groq Whisper v3, or OpenAI Whisper. */
 export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mimeType = "audio/mp4", durationSec = 0, language = "auto" }) {
   const c = await resolveAiConfig(tid);
   await checkAndNotifyAiCap(tid, c.byok, "stt");
@@ -297,8 +336,11 @@ export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mime
   if (c.geminiKey) {
     endpoints.push({ provider: "gemini-audio", type: "gemini", key: c.geminiKey, model: c.geminiModel || "gemini-2.5-flash" });
   }
+  if (c.openrouterKey) {
+    endpoints.push({ provider: "openrouter-audio", type: "openrouter", key: c.openrouterKey, model: "google/gemini-2.5-flash" });
+  }
   if (c.groqKey) {
-    // Use full whisper-large-v3 when language is auto or Malayalam/Indian for much higher script accuracy vs -turbo
+    // Use full whisper-large-v3 when language is auto or Malayalam/Hindi for higher script accuracy vs -turbo
     const groqSttModel = !langInfo.iso || langInfo.iso === "ml" || langInfo.iso === "hi" ? "whisper-large-v3" : c.sttModel || "whisper-large-v3";
     endpoints.push({
       provider: "groq-whisper",
@@ -320,111 +362,165 @@ export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mime
 
   if (!endpoints.length) {
     throw Object.assign(
-      new Error("Speech-to-text requires a Groq API key (Whisper), Gemini API key, or OPENAI_API_KEY in AI Settings"),
+      new Error("Speech-to-text requires a Gemini API key, OpenRouter API key, Groq API key (Whisper), or OPENAI_API_KEY in AI Settings"),
       { status: 412 }
     );
   }
+
+  // Clean background noise & amplify quiet speaker voices via ffmpeg before calling STT providers.
+  const audio = await enhanceCallAudio(buffer, { filename, mimeType });
+  const audioBuf = audio.buffer;
+  const audioName = audio.filename;
+  const audioMime = audio.mimeType;
+
+  const langHint = langInfo.iso
+    ? `The spoken language is ${langInfo.label} (${langInfo.iso}). Transcribe strictly in natural ${langInfo.label} script.`
+    : `Identify the primary spoken language accurately (most calls are Malayalam or English, sometimes mixed Malayalam-English). Write Malayalam words strictly in Malayalam Unicode script (മലയാളം), NEVER Tamil script.`;
+  const verbatimPrompt =
+    `Listen carefully to the entire phone call recording from start to finish and transcribe EVERY SINGLE SPOKEN WORD verbatim in the exact order spoken, including short replies ('hello', 'okay', 'ഹലോ', 'ആ', 'ശരി'), names, numbers, dates, and pauses. Do NOT skip, condense, summarize, or omit any phrase. Separate Speaker 1 and Speaker 2 accurately with start_sec and end_sec timestamps. ${langHint} Return strict JSON: {"language":"Malayalam|English|Hindi|Tamil|Arabic|...","turns":[{"speaker":"Speaker 1"|"Speaker 2","text":"verbatim utterance","start_sec":number,"end_sec":number}]}`;
 
   const t0 = Date.now();
   let lastErr;
   for (const ep of endpoints) {
     try {
       if (ep.type === "gemini") {
-        const langHint = langInfo.iso
-          ? `The spoken language is ${langInfo.label} (${langInfo.iso}). Transcribe strictly in ${langInfo.label} script.`
-          : `Identify the primary spoken language accurately (most calls are Malayalam or English). If Malayalam is spoken, write Malayalam words in Malayalam Unicode script (മലയാളം), NEVER Tamil script.`;
         const r = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${ep.model}:generateContent?key=${ep.key}`,
           {
             method: "POST",
-            signal: AbortSignal.timeout(55_000),
+            signal: AbortSignal.timeout(90_000),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               contents: [
                 {
                   role: "user",
                   parts: [
-                    {
-                      text: `Transcribe this phone call verbatim with speaker diarization (Speaker 1 and Speaker 2). ${langHint} Return strict JSON: {"language":"Malayalam|English|Hindi|Tamil|Arabic|...","turns":[{"speaker":"Speaker 1"|"Speaker 2","text":"verbatim utterance","start_sec":number,"end_sec":number}]}`,
-                    },
-                    { inlineData: { mimeType: mimeType || "audio/mp4", data: buffer.toString("base64") } },
+                    { text: verbatimPrompt },
+                    { inlineData: { mimeType: audioMime || "audio/mp4", data: audioBuf.toString("base64") } },
                   ],
                 },
               ],
-              generationConfig: { responseMimeType: "application/json", maxOutputTokens: 2500 },
+              generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 8192 },
             }),
           }
         );
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error?.message || `Gemini STT HTTP ${r.status}`);
         const rawJson = j.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-        const parsed = JSON.parse(rawJson);
-        const turns = Array.isArray(parsed.turns) ? parsed.turns.filter((t) => t?.text) : [];
+        const parsed = extractJsonObject(rawJson);
+        const turns = Array.isArray(parsed.turns) ? parsed.turns.filter((t) => t?.text && !isWhisperHallucination(t.text)) : [];
         const text = turns.map((t) => t.text).join("\n") || String(parsed.text || "");
         if (!text.trim()) throw new Error("Empty transcript returned");
         const estSec = Math.max(1, Math.round(Number(durationSec) || buffer.length / 4000));
-        await recordAiUsage(tid, { sttCalls: 1, sttSeconds: estSec, meta: { prov: ep.provider, model: ep.model, byok: c.byok, ms: Date.now() - t0 } });
+        await recordAiUsage(tid, {
+          sttCalls: 1,
+          sttSeconds: estSec,
+          meta: { prov: ep.provider, model: ep.model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
+        });
         return { text, language: titleCaseLang(parsed.language || langInfo.label), turns, segments: [], provider: ep.provider };
       }
 
-      const fd = new FormData();
-      fd.append("file", new Blob([buffer], { type: mimeType }), filename);
-      fd.append("model", ep.model);
-      fd.append("response_format", "verbose_json");
-      fd.append("temperature", "0");
-      if (langInfo.iso) fd.append("language", langInfo.iso);
-      fd.append(
-        "prompt",
-        langInfo.iso === "ml"
-          ? "മലയാളം, English. Verbatim Malayalam phone call transcript in Malayalam script (മലയാളം)."
-          : "Verbatim phone call transcript. Calls are mainly Malayalam (മലയാളം script) or English. Do not substitute Tamil script for Malayalam."
-      );
-      const r = await fetch(ep.url, {
-        method: "POST",
-        signal: AbortSignal.timeout(45_000),
-        headers: { Authorization: "Bearer " + ep.key },
-        body: fd,
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error?.message || `STT HTTP ${r.status}`);
-      if (!j.text) throw new Error("Empty transcript returned");
-
-      let finalJson = j;
-      // Groq Whisper v3-turbo/v3 occasionally mistakes short Malayalam clips for Tamil; if Tamil script appears
-      // when caller did not explicitly pick Tamil and the tenant/caller requested Malayalam fallback, retry with ml.
-      if (!langInfo.iso && /[\u0B80-\u0BFF]/.test(j.text) && ep.provider === "groq-whisper") {
-        const retryFd = new FormData();
-        retryFd.append("file", new Blob([buffer], { type: mimeType }), filename);
-        retryFd.append("model", "whisper-large-v3");
-        retryFd.append("language", "ml");
-        retryFd.append("response_format", "verbose_json");
-        retryFd.append("temperature", "0");
-        retryFd.append("prompt", "മലയാളം, English. Verbatim Malayalam phone call transcript in Malayalam script (മലയാളം).");
-        const rr = await fetch(ep.url, {
+      if (ep.type === "openrouter") {
+        const fmt = openRouterAudioFormat(audioMime, audioName);
+        const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
-          signal: AbortSignal.timeout(45_000),
+          signal: AbortSignal.timeout(90_000),
+          headers: {
+            Authorization: "Bearer " + ep.key,
+            "Content-Type": "application/json",
+            "HTTP-Referer": process.env.APP_URL || "https://naume-crm.vercel.app",
+            "X-Title": "Naume CRM",
+          },
+          body: JSON.stringify({
+            model: ep.model,
+            temperature: 0,
+            max_tokens: 8192,
+            response_format: { type: "json_object" },
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: verbatimPrompt },
+                  { type: "input_audio", input_audio: { data: audioBuf.toString("base64"), format: fmt } },
+                ],
+              },
+            ],
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error?.message || `OpenRouter STT HTTP ${r.status}`);
+        const rawJson = j.choices?.[0]?.message?.content || "{}";
+        const parsed = extractJsonObject(rawJson);
+        const turns = Array.isArray(parsed.turns) ? parsed.turns.filter((t) => t?.text && !isWhisperHallucination(t.text)) : [];
+        const text = turns.map((t) => t.text).join("\n") || String(parsed.text || "");
+        if (!text.trim()) throw new Error("Empty transcript returned");
+        const estSec = Math.max(1, Math.round(Number(durationSec) || buffer.length / 4000));
+        await recordAiUsage(tid, {
+          sttCalls: 1,
+          sttSeconds: estSec,
+          meta: { prov: ep.provider, model: ep.model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
+        });
+        return { text, language: titleCaseLang(parsed.language || langInfo.label), turns, segments: [], provider: ep.provider };
+      }
+
+      const sendWhisper = async (forcedIso = "") => {
+        const fd = new FormData();
+        fd.append("file", new Blob([audioBuf], { type: audioMime }), audioName);
+        fd.append("model", forcedIso === "ml" && ep.provider === "groq-whisper" ? "whisper-large-v3" : ep.model);
+        fd.append("response_format", "verbose_json");
+        fd.append("temperature", "0");
+        if (forcedIso) fd.append("language", forcedIso);
+        // Never put English meta-instructions in Whisper `prompt`; Whisper echoes meta-instructions during pauses.
+        if (forcedIso === "ml") fd.append("prompt", MALAYALAM_ANCHOR);
+        const r = await fetch(ep.url, {
+          method: "POST",
+          signal: AbortSignal.timeout(60_000),
           headers: { Authorization: "Bearer " + ep.key },
-          body: retryFd,
-        }).catch(() => null);
-        if (rr?.ok) {
-          const rj = await rr.json().catch(() => null);
-          if (rj?.text && /[\u0D00-\u0D7F]/.test(rj.text)) {
-            finalJson = { ...rj, language: "Malayalam" };
-          }
+          body: fd,
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error?.message || `STT HTTP ${r.status}`);
+        return j;
+      };
+
+      let finalJson = await sendWhisper(langInfo.iso);
+      const initialText = String(finalJson.text || "").trim();
+
+      // In auto-detect, if Whisper echoed noise/hallucination or mistook Malayalam for Tamil/another Indic script, retry explicitly with ml.
+      const needsMlRetry =
+        !langInfo.iso &&
+        (isWhisperHallucination(initialText) ||
+          /[\u0B80-\u0BFF\u0900-\u097F\u0C80-\u0CFF\u0C00-\u0C7F]/.test(initialText));
+      if (needsMlRetry) {
+        const mlJson = await sendWhisper("ml").catch(() => null);
+        const mlText = String(mlJson?.text || "").trim();
+        if (mlText && !isWhisperHallucination(mlText) && (/[\u0D00-\u0D7F]/.test(mlText) || mlText.length > initialText.length)) {
+          finalJson = { ...mlJson, language: "Malayalam" };
         }
       }
 
+      const finalText = String(finalJson.text || "").trim();
+      if (!finalText || isWhisperHallucination(finalText)) {
+        throw new Error("Audio contained no recognizable speech or was drowned in background noise");
+      }
+
       const segments = Array.isArray(finalJson.segments)
-        ? finalJson.segments.map((s) => ({
-            start_sec: Number(s.start || 0),
-            end_sec: Number(s.end || 0),
-            text: String(s.text || "").trim(),
-          })).filter((s) => s.text)
+        ? finalJson.segments
+            .map((s) => ({
+              start_sec: Number(s.start || 0),
+              end_sec: Number(s.end || 0),
+              text: String(s.text || "").trim(),
+            }))
+            .filter((s) => s.text && !isWhisperHallucination(s.text))
         : [];
       const estSec = Math.max(1, Math.round(Number(durationSec) || Number(finalJson.duration || 0) || buffer.length / 4000));
-      await recordAiUsage(tid, { sttCalls: 1, sttSeconds: estSec, meta: { prov: ep.provider, model: ep.model, byok: c.byok, ms: Date.now() - t0 } });
+      await recordAiUsage(tid, {
+        sttCalls: 1,
+        sttSeconds: estSec,
+        meta: { prov: ep.provider, model: ep.model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
+      });
       return {
-        text: String(finalJson.text || "").trim(),
+        text: finalText,
         language: titleCaseLang(langInfo.iso ? langInfo.label : finalJson.language || "Unknown"),
         segments,
         turns: [],

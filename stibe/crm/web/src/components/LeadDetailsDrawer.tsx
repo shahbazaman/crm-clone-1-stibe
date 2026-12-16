@@ -1205,11 +1205,11 @@ export default function LeadDetailsDrawer({
                           <p className="whitespace-pre-wrap line-clamp-4">{c.translated_text || c.transcript}</p>
                         </div>
                       )}
-                      <div className="pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         <button
                           type="button"
                           onClick={() => setViewCall({ ...c, lead_name: lead.name, phone: lead.phone })}
-                          className="btn btn-ghost px-2.5 py-1 text-[11px]"
+                          className="btn btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
                         >
                           {c.transcript ? "Full Transcript, Translate & Scores" : "Transcribe & Score"}
                         </button>
@@ -1271,7 +1271,8 @@ export default function LeadDetailsDrawer({
         call={viewCall}
         open={!!viewCall}
         onClose={() => setViewCall(null)}
-        onUpdated={() => {
+        onUpdated={(updated) => {
+          setViewCall(updated);
           onRefresh();
         }}
       />

@@ -192,10 +192,12 @@ export default function CallTranscriptModal({
     if (call?.translated_language) setTargetLang(call.translated_language);
     if (call?.translated_text) setViewMode("both");
     else setViewMode("original");
-    const langLower = String(call?.transcript_language || "").toLowerCase();
+    const rawTx = String(call?.transcript || "").toLowerCase();
+    const isOldHallucination = rawTx.includes("calls are mainly malayalam");
+    const langLower = isOldHallucination ? "" : String(call?.transcript_language || "").toLowerCase();
     const match = SPOKEN_OPTIONS.find((o) => o.label.toLowerCase() === langLower || o.value === langLower);
     setSpokenLang(match ? match.value : "auto");
-  }, [call?.id, call?.transcript, call?.translated_text]);
+  }, [call?.id, call?.transcript, call?.translated_text, call?.has_recording]);
 
   const turns = useMemo(() => normalizeTurns(data), [data]);
   const analysis = data?.analysis || {};
@@ -404,7 +406,7 @@ export default function CallTranscriptModal({
                 value={spokenLang}
                 onChange={(e) => setSpokenLang(e.target.value)}
                 aria-label="Spoken language"
-                className="rounded-full border border-[#DFC7B8] bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                className="h-8 max-w-full rounded-full border border-[#DFC7B8] bg-white px-3 text-xs font-medium text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
               >
                 {SPOKEN_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -419,7 +421,7 @@ export default function CallTranscriptModal({
                 type="button"
                 onClick={handleCopy}
                 disabled={!turns.length}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#DFC7B8] bg-white/80 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-white disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DFC7B8] bg-white/80 px-3 text-xs font-semibold text-zinc-800 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
               >
                 {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
                 <span>{copied ? "Copied" : "Copy"}</span>
@@ -429,13 +431,14 @@ export default function CallTranscriptModal({
                 type="button"
                 onClick={runRetranscribe}
                 disabled={busyStt || !hasRecording}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#DFC7B8] bg-white/80 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-white disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                title={!hasRecording ? "No audio recording attached to this call" : "Clean audio & re-transcribe in selected spoken language"}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DFC7B8] bg-white/80 px-3 text-xs font-semibold text-zinc-800 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
               >
                 <RefreshCw size={13} className={busyStt ? "animate-spin" : ""} />
                 <span>{busyStt ? "Transcribing…" : turns.length ? "Re-transcribe" : "Transcribe & Score"}</span>
               </button>
 
-              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
                 <button
                   type="button"
                   disabled={!turns.length}
@@ -445,7 +448,7 @@ export default function CallTranscriptModal({
                       `transcript-${data.id.slice(0, 8)}.txt`
                     )
                   }
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#DFC7B8] bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[#DFC7B8] bg-white px-2.5 text-[11px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 >
                   <Download size={11} /> TXT
                 </button>
@@ -453,7 +456,7 @@ export default function CallTranscriptModal({
                   type="button"
                   disabled={!turns.length}
                   onClick={handleExportPdf}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#DFC7B8] bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[#DFC7B8] bg-white px-2.5 text-[11px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 >
                   <Download size={11} /> PDF
                 </button>
@@ -471,7 +474,7 @@ export default function CallTranscriptModal({
                       `transcript-${data.id.slice(0, 8)}.docx`
                     )
                   }
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#DFC7B8] bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[#DFC7B8] bg-white px-2.5 text-[11px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 >
                   <Download size={11} /> DOCX
                 </button>
@@ -480,13 +483,13 @@ export default function CallTranscriptModal({
 
             {/* Translate Bar */}
             <div className="mt-2.5 flex flex-wrap items-center gap-2 border-b border-[#E7DAC8] pb-3 dark:border-zinc-800">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Languages size={13} className="text-[#7B392D] dark:text-[#EBDECD]" />
                 <select
                   value={targetLang}
                   onChange={(e) => setTargetLang(e.target.value)}
                   aria-label="Target translation language"
-                  className="rounded-full border border-[#DFC7B8] bg-white px-3 py-1 text-xs font-medium text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="h-8 max-w-full rounded-full border border-[#DFC7B8] bg-white px-3 text-xs font-medium text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 >
                   {TRANSLATE_OPTIONS.map((lang) => (
                     <option key={lang} value={lang}>
@@ -498,7 +501,7 @@ export default function CallTranscriptModal({
                   type="button"
                   disabled={busyTr || !turns.length}
                   onClick={runTranslate}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#7B392D] px-3 py-1 text-xs font-semibold text-white hover:bg-[#6A281E] disabled:opacity-50"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-[#7B392D] px-3 text-xs font-semibold text-white hover:bg-[#6A281E] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Sparkles size={11} />
                   <span>{busyTr ? "Translating…" : "Translate"}</span>

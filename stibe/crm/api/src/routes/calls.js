@@ -684,6 +684,7 @@ r.get(
     const [a, b] = range(req);
     const data = await rows(
       `SELECT c.id,c.started_at,COALESCE(c.call_method,'exotel') call_method,c.analysis_status status,c.direction,c.outcome,c.duration_sec,
+       (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
        c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,l.id lead_id,l.name lead_name,l.phone,u.full_name agent_name,c.analysis
        FROM exotel_call_logs c
        LEFT JOIN leads l ON l.id=c.lead_id
@@ -802,7 +803,7 @@ function buildFallbackTurns(text = "", segments = []) {
 }
 
 /** Download audio from S3/Neon Storage or URL, transcribe in original language, diarize turns, and run AI coaching score. */
-export async function autoTranscribeAndScoreCall(tid, callId, { score = true, force = false, language } = {}) {
+export async function autoTranscribeAndScoreCall(tid, callId, { score = true, force = false, allowShort = false, language } = {}) {
   const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tid]);
   if (!c) throw bad("Call not found", 404);
   if (!c.transcript && !c.recording_key && !c.recording_url) throw bad("No audio recording attached to this call", 400);
@@ -817,7 +818,7 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true, fo
   let provider = "cached";
 
   if (!transcriptText || force) {
-    if (Number(c.duration_sec || 0) > 0 && Number(c.duration_sec) < 10) {
+    if (!allowShort && Number(c.duration_sec || 0) > 0 && Number(c.duration_sec) < 10) {
       return { ok: true, skipped: true, reason: "Call shorter than 10s", id: c.id };
     }
     let buffer;
@@ -863,22 +864,25 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true, fo
 
     if (!turns.length && transcriptText) {
       try {
-        const segHint = segments.length ? JSON.stringify(segments.slice(0, 60)) : transcriptText;
+        const segHint = segments.length ? JSON.stringify(segments) : transcriptText;
         const diarized = await ai(
           tid,
           [
             {
               role: "system",
               content:
-                'Split this phone call transcript into alternating "Speaker 1" and "Speaker 2" conversational turns WITHOUT translating or changing the original script/language. Preserve start_sec/end_sec if provided. Detect primary language name (e.g., "Malayalam", "English", "Hindi", "Tamil", "Arabic"). Return strict JSON: {"language":string,"turns":[{"speaker":"Speaker 1"|"Speaker 2","text":string,"start_sec":number,"end_sec":number}]}',
+                'Split this phone call transcript into alternating "Speaker 1" and "Speaker 2" conversational turns WITHOUT translating, omitting, summarizing, or changing a single word or script. Keep every word verbatim in the original script/language and preserve start_sec/end_sec if provided. Detect primary language name (e.g., "Malayalam", "English", "Hindi", "Tamil", "Arabic"). Return strict JSON: {"language":string,"turns":[{"speaker":"Speaker 1"|"Speaker 2","text":string,"start_sec":number,"end_sec":number}]}',
             },
             { role: "user", content: segHint },
           ],
-          { json: true, max: 1400, tier: "default" }
+          { json: true, max: 4096, tier: "default" }
         );
         const dp = JSON.parse(diarized);
-        if (Array.isArray(dp.turns) && dp.turns.length) {
-          turns = dp.turns.filter((t) => t?.text);
+        const candidateTurns = Array.isArray(dp.turns) ? dp.turns.filter((t) => t?.text) : [];
+        const origLen = transcriptText.replace(/\s+/g, "").length;
+        const diarizedLen = candidateTurns.map((t) => String(t.text || "")).join("").replace(/\s+/g, "").length;
+        if (candidateTurns.length && diarizedLen >= origLen * 0.85) {
+          turns = candidateTurns;
         }
         if (dp.language && detectedLang === "Unknown") detectedLang = dp.language;
       } catch {
@@ -941,6 +945,7 @@ r.post(
     const resObj = await autoTranscribeAndScoreCall(req.user.tid, req.params.id, {
       score: req.body?.score !== false,
       force: req.body?.force !== false,
+      allowShort: req.body?.force === true,
       language: req.body?.language,
     });
     res.json(resObj);

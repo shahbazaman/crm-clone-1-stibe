@@ -7,7 +7,7 @@ import { pool } from "../src/db.js";
 import { encrypt, decrypt } from "../src/crypto.js";
 import { assertJwtSecret, invalidateTenantAuthCache } from "../src/auth.js";
 import { parseFirebaseServiceAccount, buildDialPushMessage } from "../src/integrations/pushService.js";
-import { normalizeSttLanguage } from "../src/integrations/ai.js";
+import { normalizeSttLanguage, isWhisperHallucination } from "../src/integrations/ai.js";
 import { createUploadPresignedUrl } from "../src/storage.js";
 const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
@@ -69,9 +69,11 @@ r = await call("POST", A + "/calls/upload-url", { filename: "test.m4a" }); ok("u
 r = await call("POST", A + "/calls/webrtc-log", { lead_id: id, direction: "outbound", outcome: "connected", duration_sec: 42 }); ok("webrtc call log", r.s === 201 && r.j.call_method === "webrtc", r.j); const webCallId = r.j.id;
 r = await call("POST", A + `/calls/${webCallId}/translate`, { targetLanguage: "English" }); ok("translate without transcript → 400", r.s === 400, r);
 ok("normalizeSttLanguage maps malayalam->ml", normalizeSttLanguage("ml").iso === "ml" && normalizeSttLanguage("Malayalam").label === "Malayalam", normalizeSttLanguage("ml"));
+ok("isWhisperHallucination blocks prompt echoes & allows speech", isWhisperHallucination("calls are mainly malayalam") === true && isWhisperHallucination("ഹലോ, എവിടെയാ?") === false);
 r = await call("POST", A + "/calls/mobile-ingest", { phone: "+919876500099", direction: "outbound", outcome: "connected", duration_sec: 85, recording_key: "tenants/test/calls/demo.m4a", transcript: "ഹലോ", translated_text: "Hello", notes: "SIM sync test" }); ok("mobile-ingest creates lead+call", r.s === 201 && r.j.call_method === "android_sim" && r.j.lead_id, r.j); const mobCallId = r.j.id;
 r = await call("POST", A + `/calls/${mobCallId}/analyze`, { transcript: "ഹലോ", translated_text: "Hello", transcript_only: true }); ok("call transcript save (transcript_only)", r.s === 200 && r.j.saved === true, r.j);
 r = await call("GET", A + "/calls?method=android_sim&range=30d"); ok("calls filter by method", r.s === 200 && r.j.total === 1 && r.j.data[0]?.has_transcript === true, r.j);
+r = await call("GET", A + "/calls/analysis/queue?range=30d"); ok("analysis queue exposes has_recording for Re-transcribe", r.s === 200 && r.j.data?.some((x) => x.id === mobCallId && x.has_recording === true), r.j.data?.[0]);
 r = await call("POST", A + `/calls/${mobCallId}/translate`, { targetLanguage: "English" }); ok(hasPlatAi ? "call translate saves turns & target language" : "call translate w/o AI key → 412", hasPlatAi ? (r.s === 200 && r.j.translated_language === "English" && Array.isArray(r.j.transcript_turns) && r.j.transcript_turns.length >= 1) : r.s === 412, r);
 
 const callAs = async (authHeader, m, p, b) => { const res = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(authHeader ? { Authorization: authHeader } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await res.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: res.status, j }; };

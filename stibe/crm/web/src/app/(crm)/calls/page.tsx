@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone, Sparkles } from "lucide-react";
+import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone, Sparkles, FileText } from "lucide-react";
 import { PageHeader, Kpi, Card, RangeBar, rq, Table, Pager, Loading, Modal, Field, ErrorBox, Tabs } from "@/components/ui";
 import { useApi, api, dur, fdate, download } from "@/lib/api";
 import dynamic from "next/dynamic";
@@ -210,18 +210,18 @@ export default function Calls() {
                 c.direction,
                 <span key="o" className="chip">{c.outcome}</span>,
                 dur(c.duration_sec),
-                <div key="rec" className="flex flex-wrap items-center gap-1.5">
+                <div key="rec" className="flex min-w-[200px] flex-wrap items-center gap-1.5">
                   {c.has_recording ? <AudioPlayer id={c.id} /> : null}
                   {c.has_recording && !c.has_transcript && (
                     <button
                       type="button"
                       disabled={sttBusy === c.id}
-                      className="btn btn-ghost px-2 py-1 text-xs"
+                      className="btn btn-brand h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
                       onClick={async () => {
                         setSttBusy(c.id);
                         setErr("");
                         try {
-                          await api(`/calls/${c.id}/transcribe`, { method: "POST", body: { score: true } });
+                          await api(`/calls/${c.id}/transcribe`, { method: "POST", body: { force: true, score: true } });
                           playSound("save");
                           l.reload();
                         } catch (e: any) {
@@ -232,7 +232,8 @@ export default function Calls() {
                       }}
                     >
                       <Sparkles size={12} />
-                      {sttBusy === c.id ? "Transcribing…" : "Transcribe & Score"}
+                      <span className="hidden sm:inline">{sttBusy === c.id ? "Transcribing…" : "Transcribe & Score"}</span>
+                      <span className="sm:hidden">{sttBusy === c.id ? "…" : "Transcribe"}</span>
                     </button>
                   )}
                   {c.analysis?.score !== undefined && (
@@ -241,8 +242,14 @@ export default function Calls() {
                     </span>
                   )}
                   {(c.has_transcript || c.has_recording) && (
-                    <button className="btn btn-ghost px-2 py-1 text-xs" onClick={() => setViewCall(c)}>
-                      {c.has_transcript ? "Transcript" : "Open"}
+                    <button
+                      type="button"
+                      title="Open Transcript, Translate & Scores"
+                      aria-label="Open Transcript, Translate & Scores"
+                      className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-muted transition hover:bg-subtle hover:text-foreground"
+                      onClick={() => setViewCall(c)}
+                    >
+                      <FileText size={14} />
                     </button>
                   )}
                   {!c.has_recording && !c.has_transcript && "—"}
@@ -327,7 +334,15 @@ export default function Calls() {
         </div>
       </Modal>
 
-      <CallTranscriptModal call={viewCall} open={!!viewCall} onClose={() => setViewCall(null)} onUpdated={() => l.reload()} />
+      <CallTranscriptModal
+        call={viewCall}
+        open={!!viewCall}
+        onClose={() => setViewCall(null)}
+        onUpdated={(updated) => {
+          setViewCall(updated);
+          l.reload();
+        }}
+      />
     </div>
   );
 }

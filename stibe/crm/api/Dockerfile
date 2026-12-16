@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 FROM node:22-alpine
+RUN apk add --no-cache ffmpeg
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .

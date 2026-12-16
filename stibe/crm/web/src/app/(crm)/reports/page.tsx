@@ -3,7 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
-import { Download, Printer, Sparkles } from "lucide-react";
+import { Download, Printer, Sparkles, FileText } from "lucide-react";
 import { PageHeader, Tabs, Card, Kpi, Table, RangeBar, rq, Empty, Loading } from "@/components/ui";
 import { useApi, api, dur, fdate, download, inr } from "@/lib/api";
 const AudioPlayer = dynamic(() => import("@/components/AudioPlayer"), { ssr: false });
@@ -191,20 +191,26 @@ function R() {
                     <span className="text-[10px] font-semibold text-brand">{c.transcript_language} · View full →</span>
                   )}
                 </button>,
-                <div key="a" className="flex flex-wrap items-center gap-2">
+                <div key="a" className="flex min-w-[200px] flex-wrap items-center gap-1.5">
                   <AudioPlayer id={c.id} />
-                  <button type="button" className="btn btn-ghost px-2 py-1 text-[11px]" onClick={() => setViewCall(c)}>
-                    Transcript &amp; Score
+                  <button
+                    type="button"
+                    title="Open Transcript, Translate & Scores"
+                    aria-label="Open Transcript, Translate & Scores"
+                    className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-muted transition hover:bg-subtle hover:text-foreground"
+                    onClick={() => setViewCall(c)}
+                  >
+                    <FileText size={14} />
                   </button>
                   {c.status !== "done" && (
                     <button
                       type="button"
                       disabled={busyCall === c.id}
-                      className="btn btn-ghost px-2 py-1 text-[11px]"
+                      className="btn btn-brand h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
                       onClick={async () => {
                         setBusyCall(c.id);
                         try {
-                          await api(`/calls/${c.id}/transcribe`, { method: "POST", body: { score: true } });
+                          await api(`/calls/${c.id}/transcribe`, { method: "POST", body: { force: true, score: true } });
                           queue.reload();
                         } catch (e: any) {
                           alert(e.message);
@@ -213,8 +219,9 @@ function R() {
                         }
                       }}
                     >
-                      <Sparkles size={11} />
-                      {busyCall === c.id ? "Transcribing…" : "Transcribe & Score"}
+                      <Sparkles size={12} />
+                      <span className="hidden sm:inline">{busyCall === c.id ? "Transcribing…" : "Transcribe & Score"}</span>
+                      <span className="sm:hidden">{busyCall === c.id ? "…" : "Transcribe"}</span>
                     </button>
                   )}
                 </div>,
@@ -348,7 +355,10 @@ function R() {
         call={viewCall}
         open={!!viewCall}
         onClose={() => setViewCall(null)}
-        onUpdated={() => queue.reload()}
+        onUpdated={(updated) => {
+          setViewCall(updated);
+          queue.reload();
+        }}
       />
     </div>
   );

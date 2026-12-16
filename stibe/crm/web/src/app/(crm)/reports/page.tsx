@@ -7,6 +7,7 @@ import { Download, Printer, Sparkles } from "lucide-react";
 import { PageHeader, Tabs, Card, Kpi, Table, RangeBar, rq, Empty, Loading } from "@/components/ui";
 import { useApi, api, dur, fdate, download, inr } from "@/lib/api";
 const AudioPlayer = dynamic(() => import("@/components/AudioPlayer"), { ssr: false });
+const CallTranscriptModal = dynamic(() => import("@/components/CallTranscriptModal"), { ssr: false });
 
 const TABS = [
   ["pulse", "Pulse"],
@@ -24,6 +25,7 @@ function R() {
   const [t, setT] = useState(sp.get("tab") || "pulse");
   const [range, setRange] = useState("30d");
   const [busyCall, setBusyCall] = useState("");
+  const [viewCall, setViewCall] = useState<any>(null);
   const r = rq(range);
 
   useEffect(() => {
@@ -168,10 +170,32 @@ function R() {
                 c.agent_name || "—",
                 <span key="m" className="chip text-[11px]">{c.call_method === "android_sim" ? "Android SIM" : c.call_method === "webrtc" ? "WebRTC" : "Exotel"}</span>,
                 dur(c.duration_sec),
-                c.status === "done" ? `Score ${c.analysis?.score ?? "—"}` : c.status,
-                <span key="tr" className="block max-w-52 truncate text-xs text-muted">{c.translated_text || c.transcript || "—"}</span>,
+                c.status === "done" ? (
+                  <div key="st" className="space-y-0.5 text-[11px]">
+                    <div className="font-bold">Score {c.analysis?.score ?? "—"}</div>
+                    <div className="text-muted">
+                      P:{c.analysis?.professional ?? c.analysis?.score ?? "—"} · H:{c.analysis?.happiness ?? c.analysis?.score ?? "—"} · S:{c.analysis?.service ?? c.analysis?.score ?? "—"}
+                    </div>
+                  </div>
+                ) : (
+                  c.status
+                ),
+                <button
+                  key="tr"
+                  type="button"
+                  onClick={() => setViewCall(c)}
+                  className="block max-w-56 cursor-pointer text-left text-xs text-muted hover:text-foreground"
+                >
+                  <span className="block truncate">{c.translated_text || c.transcript || "Open transcript / translate"}</span>
+                  {c.transcript_language && (
+                    <span className="text-[10px] font-semibold text-brand">{c.transcript_language} · View full →</span>
+                  )}
+                </button>,
                 <div key="a" className="flex flex-wrap items-center gap-2">
                   <AudioPlayer id={c.id} />
+                  <button type="button" className="btn btn-ghost px-2 py-1 text-[11px]" onClick={() => setViewCall(c)}>
+                    Transcript &amp; Score
+                  </button>
                   {c.status !== "done" && (
                     <button
                       type="button"
@@ -320,6 +344,12 @@ function R() {
           ])}
         />
       )}
+      <CallTranscriptModal
+        call={viewCall}
+        open={!!viewCall}
+        onClose={() => setViewCall(null)}
+        onUpdated={() => queue.reload()}
+      />
     </div>
   );
 }

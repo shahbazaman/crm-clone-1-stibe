@@ -298,6 +298,20 @@ export function AutomationsPanel() {
         <input type="checkbox" checked={Boolean(f.auto_transcribe_calls)} onChange={(e) => setF({ ...f, auto_transcribe_calls: e.target.checked })} />
         <span>Auto Speech-to-Text + AI Coaching when Android call audio is uploaded without a transcript</span>
       </label>
+      <Field label="Default Call Transcription Language">
+        <select
+          className="input max-w-56"
+          value={f.default_call_language || "auto"}
+          onChange={(e) => setF({ ...f, default_call_language: e.target.value })}
+        >
+          <option value="auto">Auto-detect (Malayalam / English / others)</option>
+          <option value="ml">Malayalam (ml)</option>
+          <option value="en">English (en)</option>
+          <option value="hi">Hindi (hi)</option>
+          <option value="ta">Tamil (ta)</option>
+          <option value="ar">Arabic (ar)</option>
+        </select>
+      </Field>
       <div className="flex items-center gap-3">
         <button
           type="button"

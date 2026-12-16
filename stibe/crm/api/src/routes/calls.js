@@ -331,7 +331,7 @@ r.get(
       `SELECT c.id,c.direction,COALESCE(c.call_method,'exotel') call_method,c.from_number,c.to_number,c.outcome,c.duration_sec,c.started_at,
        (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
        (c.transcript IS NOT NULL AND c.transcript<>'') has_transcript,
-       c.transcript,c.translated_text,c.analysis_status,c.analysis,
+       c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,c.analysis_status,c.analysis,
        c.call_command_id, req_u.full_name AS dial_requested_by,
        l.id lead_id,l.name lead_name,u.full_name agent_name
        FROM exotel_call_logs c
@@ -684,7 +684,7 @@ r.get(
     const [a, b] = range(req);
     const data = await rows(
       `SELECT c.id,c.started_at,COALESCE(c.call_method,'exotel') call_method,c.analysis_status status,c.direction,c.outcome,c.duration_sec,
-       c.transcript,c.translated_text,l.id lead_id,l.name lead_name,l.phone,u.full_name agent_name,c.analysis
+       c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,l.id lead_id,l.name lead_name,l.phone,u.full_name agent_name,c.analysis
        FROM exotel_call_logs c
        LEFT JOIN leads l ON l.id=c.lead_id
        LEFT JOIN users u ON u.id=c.agent_id
@@ -743,13 +743,13 @@ r.post(
         {
           role: "system",
           content:
-            'You coach sales counselors. Return JSON: {"score":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
+            'You coach sales counselors. Return strict JSON: {"score":0-100,"professional":0-100,"happiness":0-100,"service":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
         },
         { role: "user", content: translated_text || transcript },
       ],
-      { json: true, max: 350, tier: "fast" }
+      { json: true, max: 450, tier: "fast" }
     );
-    const a = JSON.parse(out);
+    const a = normalizeScoreObj(JSON.parse(out));
     await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [a, c.id]);
     await q(
       "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
@@ -759,13 +759,61 @@ r.post(
   })
 );
 
-/** Download audio from S3/Neon Storage or URL, transcribe via Whisper, and optionally run AI coaching score. */
-export async function autoTranscribeAndScoreCall(tid, callId, { score = true, force = false } = {}) {
+const clampScore = (v, fb = 0) => Math.max(0, Math.min(100, Math.round(Number(v ?? fb) || 0)));
+
+function normalizeScoreObj(raw = {}) {
+  const professional = clampScore(raw.professional ?? raw.score, 0);
+  const happiness = clampScore(raw.happiness ?? raw.score, 0);
+  const service = clampScore(raw.service ?? raw.score, 0);
+  const score = raw.score !== undefined ? clampScore(raw.score, 0) : Math.round((professional + happiness + service) / 3);
+  return {
+    ...raw,
+    score,
+    professional,
+    happiness,
+    service,
+    conversion_pct: clampScore(raw.conversion_pct, score),
+    sentiment: ["positive", "neutral", "negative"].includes(String(raw.sentiment || "").toLowerCase())
+      ? String(raw.sentiment).toLowerCase()
+      : "neutral",
+    strengths: Array.isArray(raw.strengths) ? raw.strengths : [],
+    objections: Array.isArray(raw.objections) ? raw.objections : [],
+    summary: String(raw.summary || ""),
+  };
+}
+
+function buildFallbackTurns(text = "", segments = []) {
+  if (Array.isArray(segments) && segments.length) {
+    return segments.map((s, idx) => ({
+      speaker: idx % 2 === 0 ? "Speaker 1" : "Speaker 2",
+      text: String(s.text || "").trim(),
+      start_sec: Number(s.start_sec || 0),
+      end_sec: Number(s.end_sec || 0),
+    })).filter((t) => t.text);
+  }
+  return String(text || "")
+    .split(/\n+|(?<=[.!?।])\s+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, idx) => ({
+      speaker: idx % 2 === 0 ? "Speaker 1" : "Speaker 2",
+      text: line.replace(/^Speaker\s*[12]\s*:\s*/i, ""),
+    }));
+}
+
+/** Download audio from S3/Neon Storage or URL, transcribe in original language, diarize turns, and run AI coaching score. */
+export async function autoTranscribeAndScoreCall(tid, callId, { score = true, force = false, language } = {}) {
   const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [callId, tid]);
   if (!c) throw bad("Call not found", 404);
   if (!c.transcript && !c.recording_key && !c.recording_url) throw bad("No audio recording attached to this call", 400);
 
+  const autoCfg = await getSetting(tid, "automation", {});
+  const chosenLang = language || autoCfg.default_call_language || "auto";
+
   let transcriptText = c.transcript || "";
+  let detectedLang = c.transcript_language || "Unknown";
+  let turns = Array.isArray(c.transcript_turns) ? c.transcript_turns : [];
+  let segments = [];
   let provider = "cached";
 
   if (!transcriptText || force) {
@@ -805,13 +853,53 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true, fo
       filename,
       mimeType,
       durationSec: Number(c.duration_sec || 0),
+      language: chosenLang,
     });
     transcriptText = stt.text;
+    detectedLang = stt.language || "Unknown";
+    segments = stt.segments || [];
+    turns = Array.isArray(stt.turns) && stt.turns.length ? stt.turns : [];
     provider = stt.provider;
+
+    if (!turns.length && transcriptText) {
+      try {
+        const segHint = segments.length ? JSON.stringify(segments.slice(0, 60)) : transcriptText;
+        const diarized = await ai(
+          tid,
+          [
+            {
+              role: "system",
+              content:
+                'Split this phone call transcript into alternating "Speaker 1" and "Speaker 2" conversational turns WITHOUT translating or changing the original script/language. Preserve start_sec/end_sec if provided. Detect primary language name (e.g., "Malayalam", "English", "Hindi", "Tamil", "Arabic"). Return strict JSON: {"language":string,"turns":[{"speaker":"Speaker 1"|"Speaker 2","text":string,"start_sec":number,"end_sec":number}]}',
+            },
+            { role: "user", content: segHint },
+          ],
+          { json: true, max: 1400, tier: "default" }
+        );
+        const dp = JSON.parse(diarized);
+        if (Array.isArray(dp.turns) && dp.turns.length) {
+          turns = dp.turns.filter((t) => t?.text);
+        }
+        if (dp.language && detectedLang === "Unknown") detectedLang = dp.language;
+      } catch {
+        turns = buildFallbackTurns(transcriptText, segments);
+      }
+    }
+    if (!turns.length) turns = buildFallbackTurns(transcriptText, segments);
+
     await q(
-      "UPDATE exotel_call_logs SET transcript=$1, analysis_status=CASE WHEN analysis_status='none' THEN 'transcribed' ELSE analysis_status END WHERE id=$2",
-      [transcriptText, c.id]
+      `UPDATE exotel_call_logs SET
+         transcript=$1,
+         transcript_language=$2,
+         transcript_turns=$3::jsonb,
+         translated_text=CASE WHEN $4 THEN NULL ELSE translated_text END,
+         translated_language=CASE WHEN $4 THEN NULL ELSE translated_language END,
+         analysis_status=CASE WHEN analysis_status='none' THEN 'transcribed' ELSE analysis_status END
+       WHERE id=$5`,
+      [transcriptText, detectedLang, JSON.stringify(turns), Boolean(force), c.id]
     );
+  } else if (!turns.length && transcriptText) {
+    turns = buildFallbackTurns(transcriptText, []);
   }
 
   let analysis = null;
@@ -822,21 +910,29 @@ export async function autoTranscribeAndScoreCall(tid, callId, { score = true, fo
         {
           role: "system",
           content:
-            'You coach sales counselors. Return JSON: {"score":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}',
+            'You coach sales counselors. Evaluate the call transcript and return strict JSON: {"score":0-100,"professional":0-100,"happiness":0-100,"service":0-100,"conversion_pct":0-100,"sentiment":"positive|neutral|negative","strengths":[string],"objections":[string],"summary":string}. Provide concise English strengths/objections/summary even if transcript is Malayalam or another language.',
         },
-        { role: "user", content: transcriptText },
+        { role: "user", content: turns.length ? turns.map((t) => `${t.speaker}: ${t.text}`).join("\n") : transcriptText },
       ],
-      { json: true, max: 350, tier: "fast" }
+      { json: true, max: 450, tier: "fast" }
     );
-    analysis = JSON.parse(out);
+    analysis = normalizeScoreObj(JSON.parse(out));
     await q("UPDATE exotel_call_logs SET analysis=$1, analysis_status='done', analyzed_at=now() WHERE id=$2", [analysis, c.id]);
     await q(
       "INSERT INTO agent_call_performance(tenant_id,agent_id,call_id,score,conversion_pct,sentiment,strengths,objections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-      [tid, c.agent_id, c.id, analysis.score, analysis.conversion_pct, analysis.sentiment, JSON.stringify(analysis.strengths || []), JSON.stringify(analysis.objections || [])]
+      [c.tenant_id || tid, c.agent_id, c.id, analysis.score, analysis.conversion_pct, analysis.sentiment, JSON.stringify(analysis.strengths || []), JSON.stringify(analysis.objections || [])]
     );
   }
 
-  return { ok: true, id: c.id, provider, transcript: transcriptText, analysis };
+  return {
+    ok: true,
+    id: c.id,
+    provider,
+    transcript: transcriptText,
+    transcript_language: detectedLang,
+    transcript_turns: turns,
+    analysis,
+  };
 }
 
 r.post(
@@ -845,8 +941,57 @@ r.post(
     const resObj = await autoTranscribeAndScoreCall(req.user.tid, req.params.id, {
       score: req.body?.score !== false,
       force: req.body?.force !== false,
+      language: req.body?.language,
     });
     res.json(resObj);
+  })
+);
+
+r.post(
+  "/:id/translate",
+  wrap(async (req, res) => {
+    const c = await one("SELECT * FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]);
+    if (!c) throw bad("Call not found", 404);
+    if (!c.transcript && !(Array.isArray(c.transcript_turns) && c.transcript_turns.length)) {
+      throw bad("Transcribe this call first before translating", 400);
+    }
+    const targetLanguage = String(req.body?.targetLanguage || "English").trim().slice(0, 40) || "English";
+    const sourceTurns =
+      Array.isArray(c.transcript_turns) && c.transcript_turns.length
+        ? c.transcript_turns
+        : buildFallbackTurns(c.transcript, []);
+
+    const out = await ai(
+      req.user.tid,
+      [
+        {
+          role: "system",
+          content: `Translate every speaker turn accurately into natural ${targetLanguage}. Keep speaker labels and order unchanged. Return strict JSON: {"turns":[{"speaker":"Speaker 1"|"Speaker 2","translated":string}]}`,
+        },
+        { role: "user", content: JSON.stringify(sourceTurns.map((t) => ({ speaker: t.speaker, text: t.text }))) },
+      ],
+      { json: true, max: 1400, tier: "default" }
+    );
+    const parsed = JSON.parse(out);
+    const trList = Array.isArray(parsed.turns) ? parsed.turns : [];
+    const updatedTurns = sourceTurns.map((t, idx) => ({
+      ...t,
+      translated: String(trList[idx]?.translated || t.translated || t.text || "").trim(),
+    }));
+    const translatedText = updatedTurns.map((t) => `${t.speaker}: ${t.translated}`).join("\n");
+
+    await q(
+      "UPDATE exotel_call_logs SET translated_text=$1, translated_language=$2, transcript_turns=$3::jsonb WHERE id=$4 AND tenant_id=$5",
+      [translatedText, targetLanguage, JSON.stringify(updatedTurns), c.id, req.user.tid]
+    );
+    res.json({
+      ok: true,
+      id: c.id,
+      transcript_language: c.transcript_language || "Unknown",
+      translated_language: targetLanguage,
+      translated_text: translatedText,
+      transcript_turns: updatedTurns,
+    });
   })
 );
 

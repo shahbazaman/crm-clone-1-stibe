@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone, Sparkles, FileText } from "lucide-react";
+import { Phone, PhoneCall, PhoneMissed, Clock, Mic, Users, Plus, Headphones, Smartphone, Sparkles, FileText, Trash2 } from "lucide-react";
 import { PageHeader, Kpi, Card, RangeBar, rq, Table, Pager, Loading, Modal, Field, ErrorBox, Tabs } from "@/components/ui";
 import { useApi, api, dur, fdate, download } from "@/lib/api";
 import dynamic from "next/dynamic";
@@ -250,6 +250,31 @@ export default function Calls() {
                       onClick={() => setViewCall(c)}
                     >
                       <FileText size={14} />
+                    </button>
+                  )}
+                  {(c.has_recording || c.has_transcript || c.call_method === "android_sim") && (
+                    <button
+                      type="button"
+                      title={c.has_recording ? "Delete recording audio file from storage" : "Delete call record"}
+                      aria-label={c.has_recording ? "Delete recording audio" : "Delete call record"}
+                      className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-muted transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                      onClick={async () => {
+                        const msg = c.has_recording
+                          ? "Delete this recording audio file permanently from storage?"
+                          : "Delete this call record permanently?";
+                        if (!confirm(msg)) return;
+                        setErr("");
+                        try {
+                          await api(c.has_recording ? `/calls/${c.id}/recording` : `/calls/${c.id}`, { method: "DELETE" });
+                          playSound("click");
+                          l.reload();
+                          s.reload();
+                        } catch (e: any) {
+                          setErr(e.message);
+                        }
+                      }}
+                    >
+                      <Trash2 size={14} />
                     </button>
                   )}
                   {!c.has_recording && !c.has_transcript && "—"}

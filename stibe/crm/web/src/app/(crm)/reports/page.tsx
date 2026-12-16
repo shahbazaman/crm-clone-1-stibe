@@ -3,7 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
-import { Download, Printer, Sparkles, FileText } from "lucide-react";
+import { Download, Printer, Sparkles, FileText, Trash2 } from "lucide-react";
 import { PageHeader, Tabs, Card, Kpi, Table, RangeBar, rq, Empty, Loading } from "@/components/ui";
 import { useApi, api, dur, fdate, download, inr } from "@/lib/api";
 const AudioPlayer = dynamic(() => import("@/components/AudioPlayer"), { ssr: false });
@@ -201,6 +201,26 @@ function R() {
                     onClick={() => setViewCall(c)}
                   >
                     <FileText size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    title={c.has_recording ? "Delete recording audio file from storage" : "Delete call record"}
+                    aria-label={c.has_recording ? "Delete recording audio" : "Delete call record"}
+                    className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-muted transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                    onClick={async () => {
+                      const msg = c.has_recording
+                        ? "Delete this recording audio file permanently from storage?"
+                        : "Delete this call record permanently?";
+                      if (!confirm(msg)) return;
+                      try {
+                        await api(c.has_recording ? `/calls/${c.id}/recording` : `/calls/${c.id}`, { method: "DELETE" });
+                        queue.reload();
+                      } catch (e: any) {
+                        alert(e.message);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
                   </button>
                   {c.status !== "done" && (
                     <button

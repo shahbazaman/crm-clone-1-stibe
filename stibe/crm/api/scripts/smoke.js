@@ -289,6 +289,9 @@ r = await call("PUT", A + "/settings/automation", { inactive_nudge_enabled: true
 r = await call("POST", A + `/calls/${mobCallId}/transcribe`, {}); ok("call transcribe w/o audio/R2 → 412/404", [404, 412, 502].includes(r.s), r.j);
 const shortCall = await call("POST", A + "/calls/mobile-ingest", { phone: "+919876500088", direction: "outbound", outcome: "missed", duration_sec: 4, recording_key: "tenants/test/calls/short.m4a" });
 r = await call("POST", A + `/calls/${shortCall.j.id}/transcribe`, {}); ok("short <10s recording skips Whisper STT", r.s === 200 && r.j.skipped === true, r.j);
+r = await call("DELETE", A + `/calls/${shortCall.j.id}/recording`); ok("delete recording audio clears key → 200", r.s === 200 && r.j.ok === true, r.j);
+r = await call("DELETE", A + `/calls/${shortCall.j.id}/recording`); ok("delete recording again → 404", r.s === 404, r.j);
+r = await call("DELETE", A + `/calls/${shortCall.j.id}`); ok("delete test call record → 200", r.s === 200 && r.j.ok === true, r.j);
 r = await call("POST", A + "/whatsapp/classify-all", {}); ok("whatsapp classify-all empty batch", r.s === 200 && r.j.classified === 0, r.j);
 r = await call("POST", A + "/ads/autopilot/run"); ok("ads autopilot run", r.s === 200 && r.j.ok === true, r.j);
 r = await call("GET", A + "/dashboards/forecast"); ok("forecast includes wonLostTrend", r.s === 200 && Array.isArray(r.j.wonLostTrend), r.j);

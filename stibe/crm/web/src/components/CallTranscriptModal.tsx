@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Check, RefreshCw, Download, FileText, Languages, Sparkles } from "lucide-react";
+import { Copy, Check, RefreshCw, Download, FileText, Languages, Sparkles, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui";
 import AudioPlayer from "@/components/AudioPlayer";
 import { api, fdate, dur } from "@/lib/api";
@@ -182,6 +182,7 @@ export default function CallTranscriptModal({
   const [seekReq, setSeekReq] = useState<{ sec: number; seq: number } | null>(null);
   const [busyStt, setBusyStt] = useState(false);
   const [busyTr, setBusyTr] = useState(false);
+  const [busyDel, setBusyDel] = useState(false);
   const [copied, setCopied] = useState(false);
   const [err, setErr] = useState("");
 
@@ -278,6 +279,24 @@ export default function CallTranscriptModal({
       setErr(e?.message || "Translation failed");
     } finally {
       setBusyTr(false);
+    }
+  };
+
+  const runDeleteAudio = async () => {
+    if (!data?.id || !hasRecording) return;
+    if (!confirm("Delete this call audio file permanently from storage? (Transcript & scores will be kept.)")) return;
+    setBusyDel(true);
+    setErr("");
+    try {
+      await api(`/calls/${data.id}/recording`, { method: "DELETE" });
+      const next = { ...data, has_recording: false, recording_key: null, recording_url: null };
+      setData(next);
+      onUpdated?.(next);
+      playSound("click");
+    } catch (e: any) {
+      setErr(e?.message || "Delete failed");
+    } finally {
+      setBusyDel(false);
     }
   };
 
@@ -446,8 +465,18 @@ export default function CallTranscriptModal({
           )}
 
           {hasRecording && (
-            <div className="rounded-2xl border border-border bg-card px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-3 py-2">
               <AudioPlayer id={data.id} onTime={setPlayTime} seekRequest={seekReq} />
+              <button
+                type="button"
+                disabled={busyDel}
+                onClick={runDeleteAudio}
+                title="Delete recording audio from storage"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-red-200 bg-red-50/70 px-2.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/60"
+              >
+                <Trash2 size={13} />
+                <span>{busyDel ? "Deleting…" : "Delete Audio"}</span>
+              </button>
             </div>
           )}
 

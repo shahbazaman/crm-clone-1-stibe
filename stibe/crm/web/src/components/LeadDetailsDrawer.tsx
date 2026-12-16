@@ -1213,6 +1213,28 @@ export default function LeadDetailsDrawer({
                         >
                           {c.transcript ? "Full Transcript, Translate & Scores" : "Transcribe & Score"}
                         </button>
+                        <button
+                          type="button"
+                          title={c.has_recording ? "Delete recording audio from storage" : "Delete call log"}
+                          aria-label={c.has_recording ? "Delete recording audio" : "Delete call log"}
+                          onClick={() =>
+                            runAction(
+                              async () => {
+                                const msg = c.has_recording
+                                  ? "Delete this recording audio file permanently from storage?"
+                                  : "Delete this call log entry permanently?";
+                                if (!confirm(msg)) return;
+                                await api(c.has_recording ? `/calls/${c.id}/recording` : `/calls/${c.id}`, { method: "DELETE" });
+                                onRefresh();
+                              },
+                              "delete",
+                              c.has_recording ? "Audio deleted" : "Call record deleted"
+                            )
+                          }
+                          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-muted transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </div>
                   ))

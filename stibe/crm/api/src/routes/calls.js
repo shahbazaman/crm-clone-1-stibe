@@ -688,6 +688,69 @@ r.get(
   })
 );
 
+r.delete(
+  "/:id/recording",
+  wrap(async (req, res) => {
+    const c = await one(
+      "SELECT id, agent_id, recording_key, recording_url, raw FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2",
+      [req.params.id, req.user.tid]
+    );
+    if (!c) throw bad("Call not found", 404);
+    if (!isManager(req.user) && c.agent_id !== req.user.uid) {
+      throw bad("Not allowed to delete this call recording", 403);
+    }
+    if (!c.recording_key && !c.recording_url) {
+      throw bad("No recording attached to this call", 404);
+    }
+
+    let deletedKey = null;
+    if (c.recording_key && isR2Configured()) {
+      await deleteR2Object(c.recording_key).catch(() => {});
+      deletedKey = c.recording_key;
+    }
+
+    await q(
+      "UPDATE exotel_call_logs SET recording_key=NULL, recording_url=NULL WHERE id=$1 AND tenant_id=$2",
+      [c.id, req.user.tid]
+    );
+    if (c.recording_key) {
+      await q(
+        "UPDATE mobile_call_logs SET recording_key=NULL, recording_url=NULL WHERE tenant_id=$1 AND (recording_key=$2 OR id::text=$3)",
+        [req.user.tid, c.recording_key, String(c.raw?.mobile_log_id || "")]
+      ).catch(() => {});
+    }
+
+    await audit(req, "call.recording.delete", "call", c.id, { deletedKey: Boolean(deletedKey) });
+    res.json({ ok: true, id: c.id, deleted_storage_object: Boolean(deletedKey) });
+  })
+);
+
+r.delete(
+  "/:id",
+  wrap(async (req, res) => {
+    const c = await one(
+      "SELECT id, agent_id, recording_key, recording_url, raw FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2",
+      [req.params.id, req.user.tid]
+    );
+    if (!c) throw bad("Call not found", 404);
+    if (!isManager(req.user) && c.agent_id !== req.user.uid) {
+      throw bad("Not allowed to delete this call log", 403);
+    }
+
+    if (c.recording_key && isR2Configured()) {
+      await deleteR2Object(c.recording_key).catch(() => {});
+    }
+    await q("DELETE FROM agent_call_performance WHERE call_id=$1 AND tenant_id=$2", [c.id, req.user.tid]).catch(() => {});
+    if (c.raw?.mobile_log_id) {
+      await q("DELETE FROM mobile_call_logs WHERE id=$1 AND tenant_id=$2", [c.raw.mobile_log_id, req.user.tid]).catch(() => {});
+    }
+    await q("DELETE FROM exotel_call_logs WHERE id=$1 AND tenant_id=$2", [c.id, req.user.tid]);
+
+    await audit(req, "call.delete", "call", c.id, { had_recording: Boolean(c.recording_key || c.recording_url) });
+    res.json({ ok: true, id: c.id });
+  })
+);
+
 r.get(
   "/analysis/queue",
   wrap(async (req, res) => {

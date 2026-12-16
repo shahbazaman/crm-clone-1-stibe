@@ -9,6 +9,7 @@ import {
   normalizeIsoLang,
   langLabelFromIso,
   CALL2_SCHEMA,
+  normalizeCall2Raw,
   TRANSLATION_SCHEMA,
   sanitizeSchemaForGemini,
   buildCall2SystemPrompt,
@@ -956,7 +957,7 @@ export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mime
 }
 
 /** Run single JSON AI call returning parsed JSON + token accounting across Gemini/OpenRouter/Groq/xAI. */
-async function callStructuredJsonWithUsage(tid, { systemPrompt, userPrompt, zodSchema, geminiSchema, maxTokens = 4096, temperature = 0.2 }) {
+async function callStructuredJsonWithUsage(tid, { systemPrompt, userPrompt, zodSchema, geminiSchema, normalizeRaw = (x) => x, maxTokens = 4096, temperature = 0.2 }) {
   const c = await resolveAiConfig(tid);
   const runGeminiDirect = async (promptSuffix = "") => {
     const candidates = [...new Set([process.env.GEMINI_ANALYSIS_MODEL, c.geminiFastModel, c.geminiModel, "gemini-2.5-flash", "gemini-flash-latest"].filter(Boolean))];
@@ -1003,7 +1004,7 @@ async function callStructuredJsonWithUsage(tid, { systemPrompt, userPrompt, zodS
         totalTokens: totalTok.totalTokens + out.tokens.totalTokens,
       };
       try {
-        const parsed = zodSchema.parse(extractJsonObject(out.raw));
+        const parsed = zodSchema.parse(normalizeRaw(extractJsonObject(out.raw)));
         return { parsed, tokens: totalTok, prov: out.prov, model: out.model, byok: c.byok };
       } catch (err) {
         if (attempt === 1) throw err;
@@ -1033,7 +1034,7 @@ async function callStructuredJsonWithUsage(tid, { systemPrompt, userPrompt, zodS
       totalTokens: lastRawTokens.totalTokens + approxIn + approxOut,
     };
     try {
-      const parsed = zodSchema.parse(extractJsonObject(outText));
+      const parsed = zodSchema.parse(normalizeRaw(extractJsonObject(outText)));
       return { parsed, tokens: lastRawTokens, prov: c.provider, model: c.openrouterModel || c.groqModel, byok: c.byok };
     } catch (err) {
       if (attempt === 1) throw err;
@@ -1051,6 +1052,7 @@ export async function runCall2Analysis(tid, { compactTranscript, customEnhanceme
     userPrompt,
     zodSchema: CALL2_SCHEMA,
     geminiSchema,
+    normalizeRaw: normalizeCall2Raw,
     maxTokens: 2048,
     temperature: 0.2,
   });

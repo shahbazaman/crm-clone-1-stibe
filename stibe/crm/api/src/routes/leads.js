@@ -113,7 +113,7 @@ r.get("/:id", wrap(async (req, res) => {
     rows("SELECT a.*, u.full_name user_name FROM activities a LEFT JOIN users u ON u.id=a.user_id WHERE a.lead_id=$1 ORDER BY a.created_at DESC LIMIT 200", [l.id]),
     rows("SELECT n.*, u.full_name user_name FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.lead_id=$1 ORDER BY n.created_at DESC", [l.id]),
     rows(`SELECT c.id,c.direction,COALESCE(c.call_method,'exotel') call_method,c.outcome,c.duration_sec,c.started_at,
-      (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,c.transcript,c.translated_text,c.analysis_status,c.analysis,
+      (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,c.analysis_status,c.analysis,
       c.call_command_id, req_u.full_name AS dial_requested_by
       FROM exotel_call_logs c
       LEFT JOIN call_commands cc ON cc.id=c.call_command_id

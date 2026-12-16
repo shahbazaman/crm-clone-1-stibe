@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import { playSound } from "@/lib/sound";
 import AudioPlayer from "@/components/AudioPlayer";
 import CallButton from "@/components/CallButton";
+const CallTranscriptModal = dynamic(() => import("@/components/CallTranscriptModal"), { ssr: false });
 
 const CallsTrendLine = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.CallsTrendLine), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" /> });
 
@@ -234,9 +235,14 @@ export default function Calls() {
                       {sttBusy === c.id ? "Transcribing…" : "Transcribe & Score"}
                     </button>
                   )}
-                  {c.has_transcript && (
+                  {c.analysis?.score !== undefined && (
+                    <span className="chip text-[10px] font-bold">
+                      {c.analysis.score} · P:{c.analysis.professional ?? c.analysis.score} H:{c.analysis.happiness ?? c.analysis.score} S:{c.analysis.service ?? c.analysis.score}
+                    </span>
+                  )}
+                  {(c.has_transcript || c.has_recording) && (
                     <button className="btn btn-ghost px-2 py-1 text-xs" onClick={() => setViewCall(c)}>
-                      Transcript
+                      {c.has_transcript ? "Transcript" : "Open"}
                     </button>
                   )}
                   {!c.has_recording && !c.has_transcript && "—"}
@@ -321,24 +327,7 @@ export default function Calls() {
         </div>
       </Modal>
 
-      <Modal open={!!viewCall} onClose={() => setViewCall(null)} title={`Transcript · ${viewCall?.lead_name || viewCall?.to_number || ""}`} wide>
-        {viewCall && (
-          <div className="space-y-3 text-sm">
-            {viewCall.translated_text && (
-              <div>
-                <h4 className="mb-1 text-xs font-bold uppercase text-muted">AI Translation</h4>
-                <div className="whitespace-pre-wrap rounded-xl border border-border bg-subtle/50 p-3 text-xs">{viewCall.translated_text}</div>
-              </div>
-            )}
-            {viewCall.transcript && (
-              <div>
-                <h4 className="mb-1 text-xs font-bold uppercase text-muted">Original Transcript</h4>
-                <div className="whitespace-pre-wrap rounded-xl border border-border bg-subtle/50 p-3 text-xs">{viewCall.transcript}</div>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
+      <CallTranscriptModal call={viewCall} open={!!viewCall} onClose={() => setViewCall(null)} onUpdated={() => l.reload()} />
     </div>
   );
 }

@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS goals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 CREATE TABLE IF NOT EXISTS exotel_call_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, call_sid text, lead_id uuid REFERENCES leads(id) ON DELETE SET NULL,
   agent_id uuid, direction text, from_number text, to_number text, outcome text, duration_sec int DEFAULT 0, recording_url text, country_group text DEFAULT 'domestic', started_at timestamptz DEFAULT now(), raw jsonb,
-  analysis_status text DEFAULT 'none', analysis jsonb, analyzed_at timestamptz);
+  analysis_status text DEFAULT 'none', analysis jsonb, analyzed_at timestamptz,
+  transcript_language text, translated_language text, transcript_turns jsonb);
 CREATE UNIQUE INDEX IF NOT EXISTS calls_sid ON exotel_call_logs (tenant_id, call_sid) WHERE call_sid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS calls_started ON exotel_call_logs (tenant_id, started_at DESC);
 CREATE TABLE IF NOT EXISTS mobile_call_logs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, agent_id uuid, number text, direction text, duration_sec int, started_at timestamptz);

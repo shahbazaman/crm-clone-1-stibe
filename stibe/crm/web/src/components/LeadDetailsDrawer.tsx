@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import AudioPlayer from "@/components/AudioPlayer";
 import CallButton from "@/components/CallButton";
+import CallTranscriptModal from "@/components/CallTranscriptModal";
 import { SOURCE_LABEL, ago, api, dur, fdate, useApi } from "@/lib/api";
 import { playSound } from "@/lib/sound";
 
@@ -116,6 +117,7 @@ export default function LeadDetailsDrawer({
   const [rtcSec, setRtcSec] = useState(0);
   const [simLogOpen, setSimLogOpen] = useState(false);
   const [callLogForm, setCallLogForm] = useState({ outcome: "connected", duration_sec: "0", notes: "" });
+  const [viewCall, setViewCall] = useState<any>(null);
   const methods = useApi<any>("/calls/methods");
 
   useEffect(() => {
@@ -1182,14 +1184,36 @@ export default function LeadDetailsDrawer({
                         </span>
                       </div>
                       <AudioPlayer id={c.id} />
-                      {(c.translated_text || c.transcript) && (
-                        <div className="rounded-xl border border-border bg-subtle/40 p-2.5 text-[11px] leading-relaxed text-foreground">
-                          <div className="mb-1 font-semibold text-muted">
-                            {c.translated_text ? "AI Translation" : "Transcript"}
-                          </div>
-                          <p className="whitespace-pre-wrap">{c.translated_text || c.transcript}</p>
+                      {c.analysis && (
+                        <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                          <span className="chip font-bold">
+                            {c.analysis.professional ?? c.analysis.score ?? "—"} Professional
+                          </span>
+                          <span className="chip font-bold">
+                            {c.analysis.happiness ?? c.analysis.score ?? "—"} Happiness
+                          </span>
+                          <span className="chip font-bold">
+                            {c.analysis.service ?? c.analysis.score ?? "—"} Service
+                          </span>
                         </div>
                       )}
+                      {(c.translated_text || c.transcript) && (
+                        <div className="rounded-xl border border-border bg-subtle/40 p-2.5 text-[11px] leading-relaxed text-foreground">
+                          <div className="mb-1 flex items-center justify-between font-semibold text-muted">
+                            <span>{c.translated_text ? `AI Translation (${c.translated_language || "Translated"})` : `Transcript (${c.transcript_language || "Auto"})`}</span>
+                          </div>
+                          <p className="whitespace-pre-wrap line-clamp-4">{c.translated_text || c.transcript}</p>
+                        </div>
+                      )}
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setViewCall({ ...c, lead_name: lead.name, phone: lead.phone })}
+                          className="btn btn-ghost px-2.5 py-1 text-[11px]"
+                        >
+                          {c.transcript ? "Full Transcript, Translate & Scores" : "Transcribe & Score"}
+                        </button>
+                      </div>
                     </div>
                   ))
                 ) : (
@@ -1243,6 +1267,14 @@ export default function LeadDetailsDrawer({
           </div>
         </div>
       </aside>
+      <CallTranscriptModal
+        call={viewCall}
+        open={!!viewCall}
+        onClose={() => setViewCall(null)}
+        onUpdated={() => {
+          onRefresh();
+        }}
+      />
     </div>
   );
 }

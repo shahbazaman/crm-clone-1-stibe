@@ -3,7 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { Play, Pause, Download } from "lucide-react";
 import { api } from "@/lib/api";
 
-export default function AudioPlayer({ id }: { id: string }) {
+export default function AudioPlayer({
+  id,
+  onTime,
+  seekRequest,
+}: {
+  id: string;
+  onTime?: (sec: number) => void;
+  seekRequest?: { sec: number; seq: number } | null;
+}) {
   const [src, setSrc] = useState("");
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
@@ -18,6 +26,13 @@ export default function AudioPlayer({ id }: { id: string }) {
       if (src) URL.revokeObjectURL(src);
     };
   }, [src]);
+
+  useEffect(() => {
+    if (!seekRequest || !audioRef.current) return;
+    audioRef.current.currentTime = Math.max(0, seekRequest.sec);
+    setCur(Math.max(0, seekRequest.sec));
+    onTime?.(Math.max(0, seekRequest.sec));
+  }, [seekRequest?.seq]);
 
   const loadAndPlay = async () => {
     setErr("");
@@ -55,7 +70,11 @@ export default function AudioPlayer({ id }: { id: string }) {
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
-        onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          const t = e.currentTarget.currentTime;
+          setCur(t);
+          onTime?.(t);
+        }}
         onLoadedMetadata={(e) => setTotal(e.currentTarget.duration || 0)}
       />
       <button

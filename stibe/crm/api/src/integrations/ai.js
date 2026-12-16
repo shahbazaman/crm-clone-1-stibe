@@ -254,29 +254,73 @@ export async function embedTexts(tid, texts = []) {
   return null;
 }
 
-/** Transcribe audio buffer via Groq Whisper or OpenAI Whisper (returns { text, provider }). */
-export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mimeType = "audio/mp4", durationSec = 0 }) {
+const LANG_MAP = {
+  auto: { iso: "", label: "Auto-detect" },
+  ml: { iso: "ml", label: "Malayalam" },
+  malayalam: { iso: "ml", label: "Malayalam" },
+  en: { iso: "en", label: "English" },
+  english: { iso: "en", label: "English" },
+  hi: { iso: "hi", label: "Hindi" },
+  hindi: { iso: "hi", label: "Hindi" },
+  ta: { iso: "ta", label: "Tamil" },
+  tamil: { iso: "ta", label: "Tamil" },
+  ar: { iso: "ar", label: "Arabic" },
+  arabic: { iso: "ar", label: "Arabic" },
+  kn: { iso: "kn", label: "Kannada" },
+  kannada: { iso: "kn", label: "Kannada" },
+  te: { iso: "te", label: "Telugu" },
+  telugu: { iso: "te", label: "Telugu" },
+};
+
+export function normalizeSttLanguage(lang = "auto") {
+  const key = String(lang || "auto").trim().toLowerCase();
+  if (!key || key === "auto") return { iso: "", label: "Auto-detect" };
+  return LANG_MAP[key] || { iso: key.slice(0, 5), label: key.charAt(0).toUpperCase() + key.slice(1) };
+}
+
+function titleCaseLang(raw) {
+  if (!raw) return "Unknown";
+  const mapped = LANG_MAP[String(raw).trim().toLowerCase()];
+  if (mapped && mapped.label !== "Auto-detect") return mapped.label;
+  const s = String(raw).trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Transcribe audio buffer via Gemini Flash audio (if configured), Groq Whisper v3, or OpenAI Whisper. */
+export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mimeType = "audio/mp4", durationSec = 0, language = "auto" }) {
   const c = await resolveAiConfig(tid);
   await checkAndNotifyAiCap(tid, c.byok, "stt");
 
-  const endpoints = [
-    c.groqKey && {
+  const langInfo = normalizeSttLanguage(language);
+  const endpoints = [];
+
+  if (c.geminiKey) {
+    endpoints.push({ provider: "gemini-audio", type: "gemini", key: c.geminiKey, model: c.geminiModel || "gemini-2.5-flash" });
+  }
+  if (c.groqKey) {
+    // Use full whisper-large-v3 when language is auto or Malayalam/Indian for much higher script accuracy vs -turbo
+    const groqSttModel = !langInfo.iso || langInfo.iso === "ml" || langInfo.iso === "hi" ? "whisper-large-v3" : c.sttModel || "whisper-large-v3";
+    endpoints.push({
       provider: "groq-whisper",
+      type: "whisper",
       url: "https://api.groq.com/openai/v1/audio/transcriptions",
       key: c.groqKey,
-      model: c.sttModel,
-    },
-    c.openaiKey && {
+      model: groqSttModel,
+    });
+  }
+  if (c.openaiKey) {
+    endpoints.push({
       provider: "openai-whisper",
+      type: "whisper",
       url: "https://api.openai.com/v1/audio/transcriptions",
       key: c.openaiKey,
       model: "whisper-1",
-    },
-  ].filter(Boolean);
+    });
+  }
 
   if (!endpoints.length) {
     throw Object.assign(
-      new Error("Speech-to-text requires a Groq API key (Whisper) or OPENAI_API_KEY in AI Settings"),
+      new Error("Speech-to-text requires a Groq API key (Whisper), Gemini API key, or OPENAI_API_KEY in AI Settings"),
       { status: 412 }
     );
   }
@@ -285,10 +329,56 @@ export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mime
   let lastErr;
   for (const ep of endpoints) {
     try {
+      if (ep.type === "gemini") {
+        const langHint = langInfo.iso
+          ? `The spoken language is ${langInfo.label} (${langInfo.iso}). Transcribe strictly in ${langInfo.label} script.`
+          : `Identify the primary spoken language accurately (most calls are Malayalam or English). If Malayalam is spoken, write Malayalam words in Malayalam Unicode script (മലയാളം), NEVER Tamil script.`;
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${ep.model}:generateContent?key=${ep.key}`,
+          {
+            method: "POST",
+            signal: AbortSignal.timeout(55_000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: `Transcribe this phone call verbatim with speaker diarization (Speaker 1 and Speaker 2). ${langHint} Return strict JSON: {"language":"Malayalam|English|Hindi|Tamil|Arabic|...","turns":[{"speaker":"Speaker 1"|"Speaker 2","text":"verbatim utterance","start_sec":number,"end_sec":number}]}`,
+                    },
+                    { inlineData: { mimeType: mimeType || "audio/mp4", data: buffer.toString("base64") } },
+                  ],
+                },
+              ],
+              generationConfig: { responseMimeType: "application/json", maxOutputTokens: 2500 },
+            }),
+          }
+        );
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error?.message || `Gemini STT HTTP ${r.status}`);
+        const rawJson = j.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        const parsed = JSON.parse(rawJson);
+        const turns = Array.isArray(parsed.turns) ? parsed.turns.filter((t) => t?.text) : [];
+        const text = turns.map((t) => t.text).join("\n") || String(parsed.text || "");
+        if (!text.trim()) throw new Error("Empty transcript returned");
+        const estSec = Math.max(1, Math.round(Number(durationSec) || buffer.length / 4000));
+        await recordAiUsage(tid, { sttCalls: 1, sttSeconds: estSec, meta: { prov: ep.provider, model: ep.model, byok: c.byok, ms: Date.now() - t0 } });
+        return { text, language: titleCaseLang(parsed.language || langInfo.label), turns, segments: [], provider: ep.provider };
+      }
+
       const fd = new FormData();
       fd.append("file", new Blob([buffer], { type: mimeType }), filename);
       fd.append("model", ep.model);
-      fd.append("response_format", "json");
+      fd.append("response_format", "verbose_json");
+      fd.append("temperature", "0");
+      if (langInfo.iso) fd.append("language", langInfo.iso);
+      fd.append(
+        "prompt",
+        langInfo.iso === "ml"
+          ? "മലയാളം, English. Verbatim Malayalam phone call transcript in Malayalam script (മലയാളം)."
+          : "Verbatim phone call transcript. Calls are mainly Malayalam (മലയാളം script) or English. Do not substitute Tamil script for Malayalam."
+      );
       const r = await fetch(ep.url, {
         method: "POST",
         signal: AbortSignal.timeout(45_000),
@@ -298,9 +388,48 @@ export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mime
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error?.message || `STT HTTP ${r.status}`);
       if (!j.text) throw new Error("Empty transcript returned");
-      const estSec = Math.max(1, Math.round(Number(durationSec) || buffer.length / 4000));
+
+      let finalJson = j;
+      // Groq Whisper v3-turbo/v3 occasionally mistakes short Malayalam clips for Tamil; if Tamil script appears
+      // when caller did not explicitly pick Tamil and the tenant/caller requested Malayalam fallback, retry with ml.
+      if (!langInfo.iso && /[\u0B80-\u0BFF]/.test(j.text) && ep.provider === "groq-whisper") {
+        const retryFd = new FormData();
+        retryFd.append("file", new Blob([buffer], { type: mimeType }), filename);
+        retryFd.append("model", "whisper-large-v3");
+        retryFd.append("language", "ml");
+        retryFd.append("response_format", "verbose_json");
+        retryFd.append("temperature", "0");
+        retryFd.append("prompt", "മലയാളം, English. Verbatim Malayalam phone call transcript in Malayalam script (മലയാളം).");
+        const rr = await fetch(ep.url, {
+          method: "POST",
+          signal: AbortSignal.timeout(45_000),
+          headers: { Authorization: "Bearer " + ep.key },
+          body: retryFd,
+        }).catch(() => null);
+        if (rr?.ok) {
+          const rj = await rr.json().catch(() => null);
+          if (rj?.text && /[\u0D00-\u0D7F]/.test(rj.text)) {
+            finalJson = { ...rj, language: "Malayalam" };
+          }
+        }
+      }
+
+      const segments = Array.isArray(finalJson.segments)
+        ? finalJson.segments.map((s) => ({
+            start_sec: Number(s.start || 0),
+            end_sec: Number(s.end || 0),
+            text: String(s.text || "").trim(),
+          })).filter((s) => s.text)
+        : [];
+      const estSec = Math.max(1, Math.round(Number(durationSec) || Number(finalJson.duration || 0) || buffer.length / 4000));
       await recordAiUsage(tid, { sttCalls: 1, sttSeconds: estSec, meta: { prov: ep.provider, model: ep.model, byok: c.byok, ms: Date.now() - t0 } });
-      return { text: j.text, provider: ep.provider };
+      return {
+        text: String(finalJson.text || "").trim(),
+        language: titleCaseLang(langInfo.iso ? langInfo.label : finalJson.language || "Unknown"),
+        segments,
+        turns: [],
+        provider: ep.provider,
+      };
     } catch (e) {
       lastErr = e;
     }

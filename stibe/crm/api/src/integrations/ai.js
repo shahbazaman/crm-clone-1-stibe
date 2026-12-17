@@ -80,7 +80,21 @@ async function recordAiUsage(tid, { aiCalls = 0, aiTokens = 0, sttCalls = 0, stt
     [tid, aiCalls, aiTokens, sttCalls, sttSeconds]
   ).catch(() => {});
   if (process.env.NODE_ENV !== "test") {
-    console.log(JSON.stringify({ ts: new Date().toISOString(), type: "ai_usage", tid, aiCalls, aiTokens, sttCalls, sttSeconds, ...meta }));
+    const { model = null, prov = null, ...restMeta } = meta || {};
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        type: "ai_usage",
+        tenantId: tid,
+        model,
+        provider: prov,
+        tokens: aiTokens,
+        audioSeconds: sttSeconds,
+        aiCalls,
+        sttCalls,
+        ...restMeta,
+      })
+    );
   }
 }
 

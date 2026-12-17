@@ -5,6 +5,7 @@ import { ReactNode, useEffect, useState } from "react";
 import { BarChart2, Box, Grid, Table2 } from "lucide-react";
 import { ChartDisplayMode } from "@/lib/themes";
 import { getStoredChartMode, saveChartMode } from "@/lib/themeManager";
+import { playSound } from "@/lib/sound";
 import type { ChartSeriesDef } from "./DotMatrixChart";
 
 const DotMatrixChart = dynamic(
@@ -77,9 +78,12 @@ export default function ChartShell({
       : mode;
 
   const chooseMode = (next: ChartDisplayMode) => {
+    setShowTable(false);
     setMode(next);
     saveChartMode(chartId, next);
+    playSound("chartMode");
   };
+  const altHeight = Math.max(height, 260);
 
   const todayLabel = findTodayLabel(data, xKey);
   const disabledReason = disabledModes?.dot || disabledModes?.bar3d || "";
@@ -151,7 +155,10 @@ export default function ChartShell({
 
           <button
             type="button"
-            onClick={() => setShowTable((s) => !s)}
+            onClick={() => {
+              playSound("tab");
+              setShowTable((s) => !s);
+            }}
             aria-label="Toggle accessible data table"
             aria-pressed={showTable}
             title={showTable ? "Show chart" : "Show accessible data table"}
@@ -198,9 +205,9 @@ export default function ChartShell({
           </table>
         </div>
       ) : effectiveMode === "dot" ? (
-        <DotMatrixChart data={data} xKey={xKey} series={series} height={height} todayLabel={todayLabel} />
+        <DotMatrixChart data={data} xKey={xKey} series={series} height={altHeight} todayLabel={todayLabel} />
       ) : effectiveMode === "bar3d" ? (
-        <Bar3DChart data={data} xKey={xKey} series={series} height={height} todayLabel={todayLabel} />
+        <Bar3DChart data={data} xKey={xKey} series={series} height={altHeight} todayLabel={todayLabel} />
       ) : (
         children({ todayLabel })
       )}

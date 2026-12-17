@@ -31,8 +31,14 @@ const UI_PREFS_SCHEMA = z.object({
 
 profile.get("/", wrap(async (req, res) => {
   const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, COALESCE(u.ui_prefs,'{}'::jsonb) ui_prefs, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]);
-  const channels = await getSetting(req.user.tid, "channels", { show_instagram: true });
-  res.json({ ...u, show_instagram: channels?.show_instagram !== false, channels: { show_instagram: channels?.show_instagram !== false } });
+  const rawCh = await getSetting(req.user.tid, "channels", {});
+  const channels = {
+    show_instagram: rawCh?.show_instagram !== false,
+    show_email: rawCh?.show_email !== false,
+    show_sheets: rawCh?.show_sheets !== false,
+    show_other: rawCh?.show_other !== false,
+  };
+  res.json({ ...u, show_instagram: channels.show_instagram, channels });
 }));
 profile.patch("/preferences", wrap(async (req, res) => {
   const parsed = UI_PREFS_SCHEMA.safeParse(req.body || {});

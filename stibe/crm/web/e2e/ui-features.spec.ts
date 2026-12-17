@@ -274,10 +274,14 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
   test("Week Progress Strip, Calendar DnD + failure rollback, Keyboard Move, and Charts Matrix", async ({ page }) => {
     const { todayYmd, altYmd } = await setupWorkspaceAccount(page);
 
-    // 1. Overview Week Progress Strip
+    // 1. Overview Week Progress Strip (single strip in Tasks card, never inside dark Comms Desk card) & white '+' button
     await page.goto("/overview");
     await expect(page.locator("p").filter({ hasText: /50% this week · 1 of 2 follow-ups done/ }).first()).toBeVisible();
-    await expect(page.locator('[role="group"]').first()).toBeVisible();
+    expect(await page.locator('[role="group"][aria-label="Weekly follow-up completion"]').count()).toBe(1);
+    expect(await page.locator('.texture-dark [role="group"]').count()).toBe(0);
+    const plusBg = await page.locator('button[aria-label="Quick Actions"]').evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(plusBg).toBe("rgb(255, 255, 255)");
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "overview-fixed-light.png") });
 
     // 2. Reminders Week Progress Strip + click day filters list
     await page.goto("/reminders");
@@ -356,15 +360,20 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
     expect(await revChart.locator('[data-chart-mode="bar3d"] polygon').count()).toBeGreaterThan(0);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "forecast-3d-bars.png") });
 
-    // Accessible table toggle shows real weighted revenue row(s)
+    // Accessible table toggle shows real weighted revenue row(s), AND clicking 3D Bars exits table mode!
     await revChart.locator('button[aria-label="Toggle accessible data table"]').click();
     await expect(revChart.locator("table")).toBeVisible();
+    await revChart.locator('button[aria-label="3D prism bar chart view"]').click();
+    await expect(revChart.locator("table")).toBeHidden();
+    await expect(revChart.locator('[data-chart-mode="bar3d"] svg')).toBeVisible();
+    const chartBox = await revChart.locator('[data-chart-mode="bar3d"] svg').boundingBox();
+    expect(chartBox?.height ?? 0).toBeGreaterThanOrEqual(250);
 
     // Reload /forecast and confirm bar3d mode persisted
     await page.reload();
     await expect(page.locator('[data-chart-id="forecast-revenue-bar"] [data-chart-mode="bar3d"]')).toBeVisible();
 
-    // 6. Verify Marketing (/dashboard), Sales Analytics (/sales-dashboard) charts & Leads Categories render with zero errors
+    // 6. Verify Marketing (/dashboard), Sales Analytics (/sales-dashboard) charts, Leads single-line badges, and Messages omnichannel tabs
     await page.goto("/dashboard");
     await expect(page.locator('[data-chart-id="marketing-trend-line"]')).toBeVisible();
     await expect(page.locator('[data-chart-id="marketing-leads-vs-messages-pie"]')).toBeVisible();
@@ -376,6 +385,20 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
 
     await page.goto("/leads");
     await expect(page.getByText("Aarav Sharma").first()).toBeVisible();
+    const prioBadge = page.locator("td span", { hasText: /^(high|medium|low)$/i }).first();
+    const prioBox = await prioBadge.boundingBox();
+    expect(prioBox?.height ?? 99).toBeLessThanOrEqual(30);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "leads-single-line-badges.png") });
+
+    await page.goto("/messages");
+    await expect(page.getByRole("button", { name: "WhatsApp" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Instagram" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mail" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sheets" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Other" })).toBeVisible();
+    await page.getByRole("button", { name: "Other" }).click();
+    await expect(page.getByText("Other Lead Sources")).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "messages-omnichannel.png") });
   });
 
   test("Mobile 360px Floating Pill Dock, zero horizontal overflow, and Quick Actions inline reminder", async ({ page }) => {

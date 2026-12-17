@@ -102,8 +102,8 @@ export default function WeekProgressStrip({
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
   const todayYmd = useMemo(() => getIstTodayYmd(), []);
 
-  const size = compact ? 36 : 44;
-  const strokeW = compact ? 3.5 : 4;
+  const size = compact ? 34 : 44;
+  const strokeW = compact ? 3.25 : 4;
   const r = (size - strokeW * 2) / 2;
   const circ = 2 * Math.PI * r;
 
@@ -191,16 +191,14 @@ export default function WeekProgressStrip({
                     {WEEKDAY_LETTERS[idx]}
                   </span>
                   <div
-                    className={`relative grid place-items-center rounded-full transition-transform ${
+                    className={`relative grid aspect-square max-w-full place-items-center rounded-full transition-transform ${
                       onSelectDay ? "group-hover:scale-105 group-active:scale-95" : ""
                     } ${isToday ? "ring-2 ring-brand/30 ring-offset-1 ring-offset-card" : ""}`}
-                    style={{ width: size, height: size }}
+                    style={{ width: `min(100%, ${size}px)`, height: "auto" }}
                   >
                     <svg
-                      width={size}
-                      height={size}
                       viewBox={`0 0 ${size} ${size}`}
-                      className="-rotate-90"
+                      className="h-full w-full -rotate-90"
                       aria-hidden="true"
                     >
                       <circle

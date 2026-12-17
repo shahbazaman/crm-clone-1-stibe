@@ -563,7 +563,7 @@ function Leads() {
             empty="No leads match. Add a lead, import a CSV, or connect Meta / WhatsApp / Instagram to start receiving them."
             onRow={(i) => router.push("/leads?lead=" + leads.data.data[i].id)}
             rows={(leads.data?.data || []).map((l: any) => [
-              <span key="c" className="text-xs text-muted">{ago(l.created_at)}</span>,
+              <span key="c" className="whitespace-nowrap text-xs text-muted">{ago(l.created_at)}</span>,
               <div key="n" className="flex items-start gap-2 py-0.5">
                 <span
                   className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white"
@@ -607,7 +607,7 @@ function Leads() {
               </div>,
               <span
                 key="s"
-                className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
                 style={{
                   color: l.stage_color,
                   borderColor: `${l.stage_color || "#71717a"}55`,
@@ -619,7 +619,7 @@ function Leads() {
               </span>,
               <span
                 key="sc"
-                className={`inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
                   (l.score ?? 0) >= 70
                     ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
                     : (l.score ?? 0) >= 40
@@ -629,13 +629,13 @@ function Leads() {
               >
                 {l.score ?? 0}
               </span>,
-              <span key="a" className="font-mono text-xs text-muted">{leadAgeDays(l.created_at)}</span>,
-              <span key="src" className="inline-block rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-foreground">
+              <span key="a" className="whitespace-nowrap font-mono text-xs text-muted">{leadAgeDays(l.created_at)}</span>,
+              <span key="src" className="inline-block shrink-0 whitespace-nowrap rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-medium text-foreground">
                 {SOURCE_LABEL[l.source] || l.source}
               </span>,
-              <span key="cmp" className="text-xs font-medium text-foreground">
+              <span key="cmp" className="whitespace-nowrap text-xs font-medium text-foreground">
                 {l.campaign ? (
-                  <span className="inline-block rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                  <span className="inline-block shrink-0 whitespace-nowrap rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
                     {l.campaign}
                   </span>
                 ) : (
@@ -644,14 +644,14 @@ function Leads() {
               </span>,
               <span
                 key="pr"
-                className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                className={`inline-block shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
                   PRIO_CLS[l.priority || "medium"] || PRIO_CLS.medium
                 }`}
               >
                 {l.priority || "medium"}
               </span>,
               l.assignee_name ? (
-                <span key="asg" className="inline-flex items-center gap-1.5 text-xs">
+                <span key="asg" className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs">
                   <span
                     className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-bold text-white"
                     style={{ backgroundColor: leadCol(l.assignee_name) }}
@@ -661,9 +661,9 @@ function Leads() {
                   <span className="max-w-24 truncate">{l.assignee_name}</span>
                 </span>
               ) : (
-                <span key="asg" className="text-xs text-muted">—</span>
+                <span key="asg" className="whitespace-nowrap text-xs text-muted">—</span>
               ),
-              <span key="la" className="text-xs text-muted">{ago(l.last_activity_at)}</span>,
+              <span key="la" className="whitespace-nowrap text-xs text-muted">{ago(l.last_activity_at)}</span>,
             ])}
           />
           <Pager page={page} total={leads.data?.total ?? knownTotal} per={25} set={setPage} />

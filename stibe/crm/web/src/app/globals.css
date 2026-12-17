@@ -82,7 +82,7 @@ body{background-image:radial-gradient(#00000010 1px,transparent 1px);background-
 .input{width:100%;border-radius:.75rem;border:1px solid var(--border);background:var(--card);padding:.55rem .8rem;font-size:.875rem;outline:none;transition:border-color .15s var(--ease-out),box-shadow .15s var(--ease-out);}
 .input:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--focus-ring) 22%,transparent);border-color:var(--focus-ring);}
 .th{padding:.5rem .65rem;text-align:left;font-size:.68rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);vertical-align:middle;}
-.td{padding:.55rem .65rem;font-size:.8rem;border-top:1px solid var(--border);vertical-align:middle;overflow-wrap:anywhere;}
+.td{padding:.55rem .65rem;font-size:.8rem;border-top:1px solid var(--border);vertical-align:middle;overflow-wrap:break-word;}
 .crm-nav-link{position:relative;border-radius:1rem;transition:background-color .15s var(--ease-out),color .15s var(--ease-out),transform .12s var(--ease-out);}
 .crm-nav-link:active{transform:scale(.98);}
 .crm-nav-link.is-active{background:var(--subtle);color:var(--foreground);font-weight:700;}

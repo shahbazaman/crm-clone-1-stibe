@@ -291,13 +291,6 @@ export default function Overview() {
               All leads <ChevronRight size={14} />
             </Link>
           </div>
-          <div className="mt-4 border-t border-border pt-3">
-            <WeekProgressStrip
-              scope="me"
-              compact
-              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
-            />
-          </div>
         </section>
 
         {/* Conversion Attainment Semicircle Gauge */}
@@ -358,13 +351,6 @@ export default function Overview() {
               In Progress <b className="text-foreground tabular-nums">{openPct}%</b>
             </span>
           </div>
-          <div className="mt-4 border-t border-border pt-3">
-            <WeekProgressStrip
-              scope="me"
-              compact
-              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
-            />
-          </div>
         </section>
 
         {/* Comms Desk Dark Hero Card */}
@@ -396,25 +382,18 @@ export default function Overview() {
           <div className="relative z-10 mt-5 grid grid-cols-2 gap-2.5">
             <Link
               href="/messages"
-              className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-bold text-zinc-950 shadow-md transition-all hover:bg-zinc-200 active:scale-95"
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3 py-2 text-xs font-bold text-zinc-950 shadow-md transition-all hover:bg-zinc-200 active:scale-95"
             >
               <MessageSquare size={15} />
               Open Inbox
             </Link>
             <Link
               href="/pipeline"
-              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-white/20 active:scale-95"
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white transition-all hover:bg-white/20 active:scale-95"
             >
               <Kanban size={15} />
               Pipeline
             </Link>
-          </div>
-          <div className="mt-4 border-t border-border pt-3">
-            <WeekProgressStrip
-              scope="me"
-              compact
-              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
-            />
           </div>
         </section>
       </div>
@@ -561,13 +540,6 @@ export default function Overview() {
                 </Link>
               ))}
             </div>
-          </div>
-          <div className="mt-4 border-t border-border pt-3">
-            <WeekProgressStrip
-              scope="me"
-              compact
-              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
-            />
           </div>
         </section>
 

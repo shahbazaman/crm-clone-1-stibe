@@ -15,7 +15,7 @@ export function DotMatrixChart({
   data,
   xKey,
   series,
-  height = 220,
+  height = 260,
   todayLabel,
 }: {
   data: any[];
@@ -30,28 +30,29 @@ export function DotMatrixChart({
     return <p className="py-10 text-center text-xs text-muted">No chart data for this period.</p>;
   }
 
+  const effH = Math.max(height, 260);
   const maxVal = Math.max(
     1,
     ...items.flatMap((row) => series.map((s) => Math.max(0, Number(row[s.key]) || 0)))
   );
   const rowsMax = 10;
   const colsCount = items.length;
-  const padL = 36;
-  const padR = 14;
-  const padT = 16;
-  const padB = 34;
-  const width = Math.max(360, colsCount * Math.max(26, series.length * 14 + 12) + padL + padR);
+  const padL = 38;
+  const padR = 16;
+  const padT = 18;
+  const padB = 36;
+  const width = Math.max(420, colsCount * Math.max(38, series.length * 18 + 14) + padL + padR);
   const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const plotH = effH - padT - padB;
   const groupW = plotW / Math.max(1, colsCount);
-  const dotR = Math.max(3.2, Math.min(5.5, (groupW / Math.max(1, series.length) - 4) / 2, plotH / (rowsMax * 2.4)));
+  const dotR = Math.max(4.4, Math.min(6.8, (groupW / Math.max(1, series.length) - 4) / 2, plotH / (rowsMax * 2.15)));
 
   return (
     <div className="relative w-full overflow-x-auto" data-chart-mode="dot">
       <svg
-        viewBox={`0 0 ${width} ${height}`}
+        viewBox={`0 0 ${width} ${effH}`}
         className="w-full min-w-[300px]"
-        style={{ height }}
+        style={{ height: effH }}
         role="img"
         aria-label="Dot matrix chart visualization"
       >
@@ -134,9 +135,9 @@ export function DotMatrixChart({
               {(colsCount <= 10 || idx % Math.ceil(colsCount / 8) === 0 || isToday) && (
                 <text
                   x={gx + groupW / 2}
-                  y={height - 10}
+                  y={effH - 10}
                   textAnchor="middle"
-                  fontSize={10}
+                  fontSize={10.5}
                   fontWeight={isToday ? 700 : 500}
                   fill={isToday ? "var(--brand)" : "var(--muted)"}
                 >

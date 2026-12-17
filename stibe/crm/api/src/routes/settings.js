@@ -144,21 +144,37 @@ r.delete("/lead-categories/:id", adm, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+function normalizeChannels(raw = {}) {
+  return {
+    show_instagram: raw?.show_instagram !== false,
+    show_email: raw?.show_email !== false,
+    show_sheets: raw?.show_sheets !== false,
+    show_other: raw?.show_other !== false,
+  };
+}
+
 r.get("/channels", wrap(async (req, res) => {
-  const channels = await getSetting(req.user.tid, "channels", { show_instagram: true });
-  res.json({ show_instagram: channels?.show_instagram !== false });
+  const channels = await getSetting(req.user.tid, "channels", {});
+  res.json(normalizeChannels(channels));
 }));
 r.put("/channels", adm, wrap(async (req, res) => {
-  const next = { show_instagram: req.body?.show_instagram !== false };
+  const prev = normalizeChannels(await getSetting(req.user.tid, "channels", {}));
+  const b = req.body || {};
+  const next = {
+    show_instagram: b.show_instagram !== undefined ? b.show_instagram !== false : prev.show_instagram,
+    show_email: b.show_email !== undefined ? b.show_email !== false : prev.show_email,
+    show_sheets: b.show_sheets !== undefined ? b.show_sheets !== false : prev.show_sheets,
+    show_other: b.show_other !== undefined ? b.show_other !== false : prev.show_other,
+  };
   await setSetting(req.user.tid, "channels", next);
   const hasFeatureRows = await one("SELECT 1 FROM tenant_features WHERE tenant_id=$1 LIMIT 1", [req.user.tid]);
-  if (hasFeatureRows) {
+  if (hasFeatureRows && b.show_instagram !== undefined) {
     await q(
       "INSERT INTO tenant_features(tenant_id,feature_key,enabled) VALUES($1,'instagram',$2) ON CONFLICT (tenant_id,feature_key) DO UPDATE SET enabled=$2",
       [req.user.tid, next.show_instagram]
     );
   }
-  await audit(req, "settings.channels", "channels", req.user.tid, ["show_instagram"]);
+  await audit(req, "settings.channels", "channels", req.user.tid, Object.keys(b));
   res.json(next);
 }));
 

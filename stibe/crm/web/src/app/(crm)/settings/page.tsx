@@ -540,51 +540,89 @@ function WA() {
   );
 }
 
-function InstagramSettings() {
-  const { data, reload } = useApi<any>("/settings/instagram");
+function ChannelVisibilityCard() {
   const channels = useApi<any>("/settings/channels");
-  const [f, setF] = useState<any>({ ig_account_id: "", ig_username: "", page_id: "", access_token: "" });
-  const [showIg, setShowIg] = useState(true);
+  const [vis, setVis] = useState({
+    show_instagram: true,
+    show_email: true,
+    show_sheets: true,
+    show_other: true,
+  });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
   useEffect(() => {
-    if (channels.data) setShowIg(channels.data.show_instagram !== false);
+    if (channels.data) {
+      setVis({
+        show_instagram: channels.data.show_instagram !== false,
+        show_email: channels.data.show_email !== false,
+        show_sheets: channels.data.show_sheets !== false,
+        show_other: channels.data.show_other !== false,
+      });
+    }
   }, [channels.data]);
 
-  const toggleShow = async (nextVal: boolean) => {
-    setShowIg(nextVal);
+  const ITEMS = [
+    { key: "show_instagram" as const, label: "Instagram DM", desc: "Show Instagram DMs in the Inbox & sidebar" },
+    { key: "show_email" as const, label: "Mail / Email", desc: "Show Mail inbox tab & email activity threads" },
+    { key: "show_sheets" as const, label: "Google Sheets", desc: "Show synced Google Sheets / CSV leads in Messages" },
+    { key: "show_other" as const, label: "Other Channels", desc: "Show Web Forms, Calls & Manual leads in Messages" },
+  ];
+
+  const onToggle = async (key: keyof typeof vis, checked: boolean) => {
+    const next = { ...vis, [key]: checked };
+    setVis(next);
+    setErr("");
     try {
-      await api("/settings/channels", { method: "PUT", body: { show_instagram: nextVal } });
+      await api("/settings/channels", { method: "PUT", body: next });
       window.dispatchEvent(new Event("naume:channels-changed"));
       playSound("save");
-      setMsg(nextVal ? "Instagram DM is now visible in the sidebar and Inbox." : "Instagram DM is now hidden from navigation.");
+      setMsg("Inbox channel visibility updated.");
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message || "Failed to update channel visibility");
     }
   };
 
   return (
-    <div className="space-y-5 text-sm">
-      <div className="rounded-xl border border-border bg-subtle/40 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h4 className="font-semibold text-foreground">Show Instagram DM Messaging</h4>
-            <p className="mt-0.5 text-xs text-muted">
-              Hide the Instagram DM link and Inbox tab if your workspace does not handle Instagram leads.
-            </p>
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
+    <div className="rounded-xl border border-border bg-subtle/40 p-4 text-sm">
+      <h4 className="font-semibold text-foreground">Messages Tab &amp; Channel Visibility</h4>
+      <p className="mt-0.5 text-xs text-muted">
+        Show or hide omnichannel tabs in Messages depending on which lead channels your team uses.
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {ITEMS.map((item) => (
+          <label
+            key={item.key}
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/80 bg-card px-3 py-2.5 text-xs transition hover:border-brand/50"
+          >
+            <span className="min-w-0">
+              <b className="block text-foreground">{item.label}</b>
+              <span className="block text-[11px] text-muted">{item.desc}</span>
+            </span>
             <input
               type="checkbox"
-              checked={showIg}
-              onChange={(e) => toggleShow(e.target.checked)}
-              className="h-4 w-4 accent-brand"
+              checked={vis[item.key]}
+              onChange={(e) => onToggle(item.key, e.target.checked)}
+              className="h-4 w-4 shrink-0 accent-brand"
             />
-            {showIg ? "Visible" : "Hidden"}
           </label>
-        </div>
+        ))}
       </div>
+      {err && <p className="mt-2 text-xs text-error">{err}</p>}
+      {msg && !err && <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">{msg}</p>}
+    </div>
+  );
+}
+
+function InstagramSettings() {
+  const { data, reload } = useApi<any>("/settings/instagram");
+  const [f, setF] = useState<any>({ ig_account_id: "", ig_username: "", page_id: "", access_token: "" });
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  return (
+    <div className="space-y-5 text-sm">
+      <ChannelVisibilityCard />
 
       {err && <ErrorBox msg={err} />}
       {msg && <p className="text-sm text-emerald-700 dark:text-emerald-400">{msg}</p>}
@@ -726,15 +764,10 @@ function LeadCategoriesSettings() {
 
 function General() {
   const { data } = useApi<any>("/settings/general");
-  const channels = useApi<any>("/settings/channels");
   const [f, setF] = useState<any>({});
   useEffect(() => {
     if (data) setF(data);
   }, [data]);
-  const [showIg, setShowIg] = useState(true);
-  useEffect(() => {
-    if (channels.data) setShowIg(channels.data.show_instagram !== false);
-  }, [channels.data]);
   const [pw, setPw] = useState<any>({ current: "", next: "" });
   if (!data) return <Loading />;
   return (
@@ -770,26 +803,8 @@ function General() {
         </Field>
       </div>
       <Save onSave={() => api("/settings/general", { method: "PUT", body: f })} />
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-subtle/40 p-3.5 text-sm">
-        <div>
-          <p className="font-semibold">Show Instagram DM Messaging</p>
-          <p className="text-xs text-muted">Display Instagram inbox in sidebar and Messages when using Instagram leads.</p>
-        </div>
-        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
-          <input
-            type="checkbox"
-            checked={showIg}
-            onChange={async (e) => {
-              const v = e.target.checked;
-              setShowIg(v);
-              await api("/settings/channels", { method: "PUT", body: { show_instagram: v } });
-              window.dispatchEvent(new Event("naume:channels-changed"));
-              playSound("save");
-            }}
-            className="h-4 w-4 accent-brand"
-          />
-          {showIg ? "Enabled" : "Hidden"}
-        </label>
+      <div className="mt-5">
+        <ChannelVisibilityCard />
       </div>
       <h4 className="mt-6 mb-2 text-sm font-semibold">Change my password</h4>
       <div className="flex flex-wrap gap-2">

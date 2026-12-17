@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader, Modal, Field, Card } from "@/components/ui";
 import WeekProgressStrip from "@/components/WeekProgressStrip";
 import { useApi, api, download, fdate } from "@/lib/api";
+import { playSound } from "@/lib/sound";
 import { Download, Plus, Check, Clock, X, RefreshCw, GripVertical, CalendarClock } from "lucide-react";
 
 const TASK_PALETTE = [
@@ -143,6 +144,7 @@ export default function Cal() {
         return copy;
       });
       window.dispatchEvent(new Event("naume-reminders-changed"));
+      playSound("dndDrop");
       setToast({ kind: "ok", msg: `Moved "${item.title}" to ${targetYmd}` });
     } catch (e: any) {
       setOptimisticAt((prev) => {
@@ -151,6 +153,7 @@ export default function Cal() {
         else delete copy[eventId];
         return copy;
       });
+      playSound("error");
       setToast({ kind: "error", msg: e?.message || "Failed to reschedule event" });
     } finally {
       inFlightMoves.current.delete(eventId);

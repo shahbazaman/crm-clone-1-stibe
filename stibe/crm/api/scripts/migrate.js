@@ -69,22 +69,52 @@ try {
           }
           continue;
         }
+        const idxMatch = stmt.match(/CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z0-9_]+)/i);
+        if (idxMatch) {
+          const invalidMatch = await client.query(
+            `SELECT c.relname FROM pg_index i
+             JOIN pg_class c ON c.oid=i.indexrelid
+             JOIN pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='public' AND c.relname=$1 AND NOT i.indisvalid`,
+            [idxMatch[1]]
+          );
+          if (invalidMatch.rowCount > 0) {
+            console.warn("dropping previously failed invalid index before rebuild:", idxMatch[1]);
+            await client.query(`DROP INDEX CONCURRENTLY IF EXISTS "${idxMatch[1]}"`);
+          }
+        }
         await client.query(stmt);
       }
-      await client.query("INSERT INTO _migrations(name) VALUES($1)", [f]);
+      await client.query("INSERT INTO _migrations(name) VALUES($1) ON CONFLICT (name) DO NOTHING", [f]);
       console.log("applied (non-tx)", f);
       continue;
     }
     await client.query("BEGIN");
     try {
       await client.query(sql);
-      await client.query("INSERT INTO _migrations(name) VALUES($1)", [f]);
+      await client.query("INSERT INTO _migrations(name) VALUES($1) ON CONFLICT (name) DO NOTHING", [f]);
       await client.query("COMMIT");
       console.log("applied", f);
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;
     }
+  }
+  const invalid = await client.query(
+    `SELECT c.relname, t.relname AS tbl
+     FROM pg_index i
+     JOIN pg_class c ON c.oid=i.indexrelid
+     JOIN pg_class t ON t.oid=i.indrelid
+     JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='public' AND NOT i.indisvalid`
+  );
+  if (invalid.rowCount > 0) {
+    console.warn("[migrate WARN] invalid indexes detected:", invalid.rows);
+    if (process.env.STRICT_INDEX_CHECK === "true") {
+      throw new Error("Invalid indexes detected: " + invalid.rows.map((r) => r.relname).join(", "));
+    }
+  } else {
+    console.log("index health: 0 invalid indexes");
   }
   console.log("schema ready");
 } finally {

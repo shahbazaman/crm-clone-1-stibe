@@ -22,19 +22,27 @@ function Leads() {
     return () => clearTimeout(t);
   }, [qs]);
   const [assigned, setAssigned] = useState(sp.get("assigned") || ""); const [priority, setPriority] = useState("");
-  const [cursors, setCursors] = useState<string[]>([""]);
+  const filterSig = `${src}|${stage}|${debouncedQs}|${sort}|${assigned}|${priority}`;
+  const [cursorState, setCursorState] = useState<{ sig: string; list: string[] }>({ sig: filterSig, list: [""] });
   const [knownTotal, setKnownTotal] = useState(0);
-  const useCursor = sort === "created_desc" && page > 0 && Boolean(cursors[page]);
-  const query = new URLSearchParams({ sort, page: useCursor ? "0" : String(page), limit: "25", ...(useCursor ? { cursor: cursors[page] } : {}), ...(debouncedQs && { q: debouncedQs }), ...(stage && { stage }), ...(assigned && { assigned }), ...(priority && { priority }), ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}) }).toString();
+  const activeCursors = cursorState.sig === filterSig ? cursorState.list : [""];
+  const activePage = cursorState.sig === filterSig ? page : 0;
+  const useCursor = sort === "created_desc" && activePage > 0 && Boolean(activeCursors[activePage]);
+  const query = new URLSearchParams({ sort, page: useCursor ? "0" : String(activePage), limit: "25", ...(useCursor ? { cursor: activeCursors[activePage] } : {}), ...(debouncedQs && { q: debouncedQs }), ...(stage && { stage }), ...(assigned && { assigned }), ...(priority && { priority }), ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}) }).toString();
   const leads = useApi<any>("/leads?" + query); const counts = useApi<any>("/leads/counts"); const stages = useApi<any[]>("/settings/stages"); const team = useApi<any>("/team"); const openId = sp.get("lead"); const detail = useApi<any>(openId ? "/leads/" + openId : null);
   const [assignTo, setAssignTo] = useState(""); const [dups, setDups] = useState<any[]>([]); const [route, setRoute] = useState<any>({});
-  useEffect(() => { setPage(0); setCursors([""]); }, [src, stage, debouncedQs, sort, assigned, priority]);
+  useEffect(() => { setPage(0); setCursorState({ sig: filterSig, list: [""] }); }, [filterSig]);
   useEffect(() => {
     if (typeof leads.data?.total === "number") setKnownTotal(leads.data.total);
     if (leads.data?.nextCursor) {
-      setCursors((prev) => (prev[page + 1] === leads.data.nextCursor ? prev : Object.assign([...prev], { [page + 1]: leads.data.nextCursor })));
+      setCursorState((prev) => {
+        const list = prev.sig === filterSig ? [...prev.list] : [""];
+        if (list[activePage + 1] === leads.data.nextCursor) return prev.sig === filterSig ? prev : { sig: filterSig, list };
+        list[activePage + 1] = leads.data.nextCursor;
+        return { sig: filterSig, list };
+      });
     }
-  }, [leads.data, page]);
+  }, [leads.data, activePage, filterSig]);
   const tabs = [{ id: "all", label: `All ${counts.data?.total ?? ""}` }, ...Object.entries(counts.data?.bySource || {}).map(([s, n]) => ({ id: s, label: `${SOURCE_LABEL[s] || s} ${n}` })), ...(counts.data?.routed ? [{ id: "routed", label: `Routed In ${counts.data.routed}` }] : [])];
   const act = async (fn: () => Promise<any>, ok = "") => { setErr(""); try { await fn(); setMsg(ok); leads.reload(); counts.reload(); detail.reload(); } catch (e: any) { setErr(e.message); } };
   return (<>

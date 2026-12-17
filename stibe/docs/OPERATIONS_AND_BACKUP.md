@@ -31,3 +31,13 @@ The backup script [backup-db-r2.sh](file:///c:/Users/User/Downloads/stibe-crm-an
    SELECT count(*) FROM pg_stat_statements;
    ```
 3. **Important Neon behaviour:** `pg_stat_statements` statistics live in the active compute's memory and reset whenever the compute scales to zero or restarts. View top slow statements live from the Admin Console (**Database → Slow Queries**), which safely queries `pg_stat_statements` read-only and explains how to enable it if missing.
+
+## 4. Production Guardrails, Migrations & Local Smoke Tests
+- **Statement timeouts:** Both `crm/api` (`db.js`) and `admin` (`lib/db.ts`) enforce `statement_timeout = 12000ms` by default (`PG_STATEMENT_TIMEOUT_MS` env override) so runaway analytical queries fail safely rather than stalling Postgres connections.
+- **Re-runnable index safety:** `migrate.js` automatically drops any previously crashed `INVALID` concurrent index (`indisvalid = false`) before rebuilding `CREATE INDEX CONCURRENTLY`, verifies `index health` at exit (`STRICT_INDEX_CHECK=true` fails on any invalid index), and uses `ON CONFLICT (name) DO NOTHING` on `_migrations`.
+- **Running smoke tests locally:** `stibe/crm/api` uses `ENCRYPTION_KEY` to decrypt `platform_settings` rows. Always run local smoke tests with your matching `.env` loaded:
+  ```bash
+  cd stibe/crm/api
+  node --env-file=.env scripts/smoke.js
+  ```
+  In GitHub Actions (`.github/workflows/ci.yml`), fresh CI databases define `ENCRYPTION_KEY` and `JWT_SECRET` in both `verify` and `docker` jobs.

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { rateLimit } from "express-rate-limit";
 import { q, one, rows, wrap, bad, getSetting, normPhone, logActivity } from "../util.js";
+import { invalidateTenantCache } from "../redis.js";
 import { sendDialPush } from "../integrations/pushService.js";
 import {
   DEFAULT_DIAL_POLICY,
@@ -608,6 +609,7 @@ r.post(
           }
         }
       }
+      await invalidateTenantCache(tid);
       return res.status(201).json({
         ok: true,
         id: merged.id,
@@ -672,6 +674,8 @@ r.post(
         call_command_id: matchedCmd?.id || null,
       });
       await recomputeLeadScore(tid, lead.id);
+    } else {
+      await invalidateTenantCache(tid);
     }
 
     if (!b.transcript && (recordingKey || recordingUrl)) {

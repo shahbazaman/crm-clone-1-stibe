@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { rateLimit } from "express-rate-limit";
 import { q, one, rows, wrap, bad, audit, range, logActivity, toCsv, normPhone, getIntegration, getSetting, paginate } from "../util.js";
 import { isManager } from "../auth.js";
+import { invalidateTenantCache } from "../redis.js";
 import { clickToCall, countryGroup } from "../integrations/exotel.js";
 import { ai, transcribeAudio, runCall2Analysis, translateSegmentsBatch } from "../integrations/ai.js";
 import { validateIngestAudio } from "../audio.js";
@@ -550,6 +551,8 @@ r.post(
         outcome,
         duration_sec: Number(duration_sec) || 0,
       });
+    } else {
+      await invalidateTenantCache(req.user.tid);
     }
     res.status(201).json({ ok: true, id: row.id, lead_id: lead?.id || null, call_method: "webrtc" });
   })
@@ -667,6 +670,8 @@ r.post(
         await q("UPDATE leads SET stage='missed_call' WHERE id=$1 AND stage='new_inquiry'", [lead.id]);
       }
       await recomputeLeadScore(req.user.tid, lead.id);
+    } else {
+      await invalidateTenantCache(req.user.tid);
     }
 
     let queued = false;

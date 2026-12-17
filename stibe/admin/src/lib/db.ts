@@ -7,6 +7,7 @@ export const pool: pg.Pool =
     max: Number(process.env.PG_POOL_MAX || 12),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
+    statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 12_000),
   }));
 if (!g.__poolErrBound) {
   pool.on("error", (err) => console.error("[admin pg pool error]", err.message));

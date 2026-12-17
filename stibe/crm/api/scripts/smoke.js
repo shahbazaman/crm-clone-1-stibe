@@ -403,6 +403,25 @@ const curP1 = await call("GET", A + "/leads?limit=1");
 const curP2 = curP1.j?.nextCursor ? await call("GET", A + `/leads?limit=1&cursor=${encodeURIComponent(curP1.j.nextCursor)}`) : null;
 ok("leads keyset cursor pagination returns distinct next row without OFFSET", curP1.s === 200 && Boolean(curP1.j.nextCursor) && curP2?.s === 200 && curP2.j.data?.length === 1 && curP2.j.data[0].id !== curP1.j.data[0].id && curP2.j.total === null, { p1: curP1.j?.data?.[0]?.id, p2: curP2?.j?.data?.[0]?.id });
 
+// Duplicate-timestamp keyset tiebreaker test + counselor vs admin role-scoped cache test
+const dupTsA = (await call("POST", A + "/leads", { name: "Tie A", phone: "+919876508801" })).j?.id;
+const dupTsB = (await call("POST", A + "/leads", { name: "Tie B", phone: "+919876508802" })).j?.id;
+await pool.query("UPDATE leads SET created_at='2030-01-01T00:00:00Z' WHERE id=ANY($1::uuid[]) AND tenant_id=$2", [[dupTsA, dupTsB], impTenantId]);
+const tieP1 = await call("GET", A + "/leads?limit=1&sort=created_desc");
+const tieP2 = tieP1.j?.nextCursor ? await call("GET", A + `/leads?limit=1&sort=created_desc&cursor=${encodeURIComponent(tieP1.j.nextCursor)}`) : null;
+ok("keyset tiebreaker separates identical created_at rows", tieP1.s === 200 && tieP2?.s === 200 && tieP1.j.data?.[0]?.id && tieP2.j.data?.[0]?.id && tieP1.j.data[0].id !== tieP2.j.data[0].id, { id1: tieP1.j?.data?.[0]?.id, id2: tieP2?.j?.data?.[0]?.id });
+
+const agentEmail = `agent-${Date.now()}@t.test`;
+const createdAgent = (await call("POST", A + "/team", { full_name: "Test Counselor", email: agentEmail, password: "Passw0rd12!", role: "agent" })).j;
+await call("PATCH", A + `/leads/${dupTsA}`, { assigned_to: createdAgent.id });
+const agentLogin = (await call("POST", A + "/auth/login", { email: agentEmail, password: "Passw0rd12!" })).j;
+await invalidateTenantCache(impTenantId);
+const adminOv = await call("GET", A + "/dashboards/overview?range=all");
+tok = agentLogin.token;
+const agentOv = await call("GET", A + "/dashboards/overview?range=all");
+tok = savedTok;
+ok("overview cache isolates admin vs counselor scope", adminOv.s === 200 && agentOv.s === 200 && adminOv.j.open_pipeline > agentOv.j.open_pipeline && agentOv.j.open_pipeline === 1, { adminOpen: adminOv.j?.open_pipeline, agentOpen: agentOv.j?.open_pipeline });
+
 r = await call("POST", A + "/leads/recompute-scores");
 ok("set-based recomputeAllScores succeeds", r.s === 200 && r.j.ok === true && r.j.updated >= 1, r.j);
 

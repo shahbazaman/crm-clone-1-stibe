@@ -62,6 +62,7 @@ app.use(
     threshold: 1024,
     filter: (req, res) => {
       if (req.headers["x-no-compression"]) return false;
+      if (req.path.endsWith("/stream") || String(res.getHeader("Content-Type") || "").includes("text/event-stream")) return false;
       return compression.filter(req, res);
     },
   })

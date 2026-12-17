@@ -59,7 +59,7 @@ export default function Overview() {
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {u?.role && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-950 px-2.5 py-0.5 text-[11px] font-bold capitalize text-white dark:bg-white dark:text-zinc-950">
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-bold capitalize text-primary-fg">
                   <Shield size={11} />
                   {u.role.replace("_", " ")}
                 </span>
@@ -94,7 +94,7 @@ export default function Overview() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-subtle p-1">
-            <span className="rounded-full bg-zinc-950 px-3.5 py-1 text-xs font-bold text-white shadow-xs dark:bg-white dark:text-zinc-950">
+            <span className="rounded-full bg-primary px-3.5 py-1 text-xs font-bold text-primary-fg shadow-xs">
               Overview
             </span>
             <Link href="/sales-dashboard" className="rounded-full px-3.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-foreground">

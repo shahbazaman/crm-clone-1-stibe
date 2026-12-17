@@ -141,17 +141,17 @@ export default function Enceladus() {
             onClick={() => setOpen((o) => !o)}
             aria-label="Naume Bot AI"
             title="Ask Naume Bot AI"
-            className="relative grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7B392D] to-[#A5513F] text-[#EBDECD] shadow-lg ring-2 ring-[#EBDECD]/35 transition-all duration-200 hover:scale-105 hover:brightness-110 active:scale-95"
+            className="relative grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-brand to-brand2 text-brand-fg shadow-lg ring-2 ring-cream/35 transition-all duration-200 hover:scale-105 hover:brightness-110 active:scale-95"
           >
             <NaumeBotLogo className="h-6 w-6" />
-            <Sparkles size={10} className="absolute right-2 top-2 text-[#EBDECD]" />
+            <Sparkles size={10} className="absolute right-2 top-2 text-brand-fg/90" />
           </button>
         </div>
       )}
 
       {open && (
         <div className="bento animate-dialog fixed bottom-32 right-3 z-40 flex h-[70dvh] max-h-[500px] w-[360px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden shadow-2xl md:bottom-20 md:right-5">
-          <div className="flex items-center justify-between bg-gradient-to-r from-[#7B392D] to-[#A5513F] px-4 py-3 text-cream">
+          <div className="flex items-center justify-between bg-gradient-to-r from-brand to-brand2 px-4 py-3 text-brand-fg">
             <div className="flex items-center gap-2.5">
               <span className="grid h-8 w-8 place-items-center rounded-xl bg-white/15 ring-1 ring-white/25">
                 <NaumeBotLogo className="h-5 w-5" />

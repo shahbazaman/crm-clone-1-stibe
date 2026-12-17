@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare,
   Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2,
@@ -13,6 +13,12 @@ import Logo from "./Logo";
 import InstallAppButton from "./InstallAppButton";
 import { api, useApi } from "@/lib/api";
 import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
+import {
+  applyThemeTokens,
+  hydratePreferencesFromServer,
+  readStoredAppearance,
+  toggleAppearanceWithWipe,
+} from "@/lib/themeManager";
 
 const Enceladus = dynamic(() => import("./Enceladus"), { ssr: false });
 
@@ -64,18 +70,32 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const unread = useApi<any>("/whatsapp/unread");
   const rem = useApi<any>("/reminders/summary");
   const notifs = useApi<any[]>(ready && menu === "notif" ? "/notifications" : null);
+  const prefsHydrated = useRef(false);
 
   useEffect(() => {
     setReady(true);
-    setDark(localStorage.getItem("theme") === "dark");
+    const { theme, mode } = readStoredAppearance();
+    applyThemeTokens(theme, mode);
+    setDark(mode === "dark");
     setCollapsed(localStorage.getItem("stibe_sidebar_collapsed") === "1");
     setSound(isSoundOn());
+    const onThemeChange = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.mode) setDark(d.mode === "dark");
+    };
+    window.addEventListener("naume-theme-change", onThemeChange);
+    return () => window.removeEventListener("naume-theme-change", onThemeChange);
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("theme", dark ? "dark" : "light");
-  }, [dark]);
+    if (!prefsHydrated.current && me.data?.ui_prefs) {
+      prefsHydrated.current = true;
+      hydratePreferencesFromServer(me.data.ui_prefs);
+      if (me.data.ui_prefs.mode === "dark" || me.data.ui_prefs.mode === "light") {
+        setDark(me.data.ui_prefs.mode === "dark");
+      }
+    }
+  }, [me.data?.ui_prefs]);
 
   useEffect(() => {
     setMobileNav(false);
@@ -292,7 +312,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <span
           className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-150 ${
             on
-              ? "bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950"
+              ? "bg-primary text-primary-fg shadow-xs"
               : "text-muted group-hover:scale-105 group-hover:text-foreground"
           }`}
         >
@@ -474,7 +494,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </div>
 
           {u?.plan === "premium" && (
-            <span className="chip hidden !bg-zinc-950 !text-white dark:!bg-white dark:!text-zinc-950 lg:inline-flex">
+            <span className="chip hidden !bg-primary !text-primary-fg lg:inline-flex">
               <Crown size={12} className="mr-1 text-amber-400" />
               Premium
             </span>
@@ -569,12 +589,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               className={iconBtn}
-              onClick={() => {
+              onClick={(e) => {
                 playSound("toggle");
-                setDark(!dark);
+                toggleAppearanceWithWipe(dark ? "light" : "dark", e.currentTarget);
               }}
               aria-label="Theme"
-              title="Toggle theme"
+              title="Toggle light / dark mode"
             >
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>

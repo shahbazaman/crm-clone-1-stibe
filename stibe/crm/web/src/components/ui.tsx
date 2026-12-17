@@ -31,7 +31,7 @@ export const Kpi = ({
   icon,
   iconClass = "bg-subtle text-foreground",
   cardHoverClass = "",
-  arrowHoverClass = "group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white dark:group-hover:border-white dark:group-hover:bg-white dark:group-hover:text-zinc-950",
+  arrowHoverClass = "group-hover:border-primary group-hover:bg-primary group-hover:text-primary-fg",
   dark,
   arrow = false,
   idx = 0,

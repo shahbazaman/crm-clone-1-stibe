@@ -8,15 +8,115 @@ function verifyMetaSignature(req) {
   const exp = crypto.createHmac("sha256", secret).update(req.rawBody || "").digest("hex");
   return sig.length === exp.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(exp));
 }
-async function upsertLead(tid, { name, phone, email, source, extra = {} }) { phone = normPhone(phone); let l = phone && await one("SELECT * FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL ORDER BY created_at LIMIT 1", [tid, phone]);
-  if (l) return { lead: l, created: false };
-  l = await one("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,ad_set,form_name,custom_fields,external_id,last_activity_at,stage) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),COALESCE((SELECT slug FROM pipeline_stages WHERE tenant_id=$1 AND is_default LIMIT 1),'new_inquiry')) ON CONFLICT DO NOTHING RETURNING *", [tid, name || phone, phone, email, source, extra.campaign, extra.ad_set, extra.form_name, extra.custom_fields || {}, extra.external_id || null]);
+async function upsertLead(tid, { name, phone, email, source, extra = {} }) {
+  phone = normPhone(phone);
+  let l = phone ? await one("SELECT * FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL ORDER BY created_at LIMIT 1", [tid, phone]) : null;
+  if (!l && extra.external_id) {
+    l = await one("SELECT * FROM leads WHERE tenant_id=$1 AND external_id=$2 AND deleted_at IS NULL LIMIT 1", [tid, extra.external_id]);
+  }
+  if (l) {
+    if (extra.campaign && !l.campaign) {
+      await q("UPDATE leads SET campaign=COALESCE(campaign,$1), ad_set=COALESCE(ad_set,$2), ad_name=COALESCE(ad_name,$3), updated_at=now() WHERE id=$4", [extra.campaign, extra.ad_set || null, extra.ad_name || null, l.id]);
+      l = { ...l, campaign: l.campaign || extra.campaign, ad_set: l.ad_set || extra.ad_set, ad_name: l.ad_name || extra.ad_name };
+    }
+    return { lead: l, created: false };
+  }
+  l = await one(
+    "INSERT INTO leads(tenant_id,name,phone,email,source,campaign,ad_set,ad_name,form_name,category,sub_category,custom_fields,external_id,last_activity_at,stage) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now(),COALESCE((SELECT slug FROM pipeline_stages WHERE tenant_id=$1 AND is_default LIMIT 1),'new_inquiry')) ON CONFLICT DO NOTHING RETURNING *",
+    [tid, name || phone || extra.external_id || "Lead", phone, email, source, extra.campaign || null, extra.ad_set || null, extra.ad_name || null, extra.form_name || null, extra.category || null, extra.sub_category || null, extra.custom_fields || {}, extra.external_id || null]
+  );
   if (l) {
     await logActivity(tid, l.id, null, "lead_created", "Lead created via " + source);
     await routeLeadToCounselor(tid, l).catch(() => {});
     await recomputeLeadScore(tid, l.id).catch(() => {});
   }
-  return { lead: l, created: true }; }
+  return { lead: l, created: true };
+}
+
+async function resolveMetaCampaignInfo({ tid, pageToken, leadJson, payloadVal }) {
+  let campaign = leadJson?.campaign_name || payloadVal?.campaign_name || null;
+  let adSet = leadJson?.adset_name || payloadVal?.adset_name || null;
+  let adName = leadJson?.ad_name || payloadVal?.ad_name || null;
+  const adId = leadJson?.ad_id || payloadVal?.ad_id || null;
+  if ((!campaign || !adSet) && adId) {
+    const mc = await one("SELECT token_enc FROM meta_connections WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1", [tid]);
+    const userTok = mc ? decrypt(mc.token_enc).token : null;
+    for (const tok of [pageToken, userTok].filter(Boolean)) {
+      try {
+        const ar = await fetch(`https://graph.facebook.com/v21.0/${adId}?fields=name,adset{name},campaign{name}&access_token=${tok}`, { signal: AbortSignal.timeout(8000) });
+        const aj = await ar.json().catch(() => ({}));
+        if (!aj.error) {
+          campaign = campaign || aj.campaign?.name || null;
+          adSet = adSet || aj.adset?.name || null;
+          adName = adName || aj.name || null;
+          if (campaign) break;
+        }
+      } catch {}
+    }
+  }
+  return { campaign, ad_set: adSet, ad_name: adName };
+}
+
+async function handleInstagramEntries(entries = []) {
+  for (const e of entries) {
+    const recipientCandidates = new Set();
+    if (e.id) recipientCandidates.add(String(e.id));
+    for (const ev of e.messaging || []) {
+      if (ev.message?.is_echo) continue;
+      const senderId = ev.sender?.id ? String(ev.sender.id) : null;
+      const recipientId = ev.recipient?.id ? String(ev.recipient.id) : (e.id ? String(e.id) : null);
+      if (!senderId || !recipientId) continue;
+      const conn = await one("SELECT tenant_id, ig_account_id, access_token_enc FROM instagram_connections WHERE ig_account_id=$1 OR page_id=$1 ORDER BY created_at DESC LIMIT 1", [recipientId]);
+      if (!conn) continue;
+      let igUsername = ev.sender?.username || null;
+      if (!igUsername && conn.access_token_enc) {
+        try {
+          const tok = decrypt(conn.access_token_enc).token;
+          const pr = await fetch(`https://graph.facebook.com/v21.0/${senderId}?fields=name,username&access_token=${tok}`, { signal: AbortSignal.timeout(5000) });
+          const pj = await pr.json().catch(() => ({}));
+          if (!pj.error) igUsername = pj.username || pj.name || null;
+        } catch {}
+      }
+      const msgText = ev.message?.text || (ev.message?.attachments?.[0] ? `[${ev.message.attachments[0].type || "media"}]` : "[message]");
+      const mediaUrl = ev.message?.attachments?.[0]?.payload?.url || null;
+      const mediaType = ev.message?.attachments?.[0]?.type || null;
+      const { lead } = await upsertLead(conn.tenant_id, {
+        name: igUsername ? (igUsername.startsWith("@") ? igUsername : `@${igUsername}`) : `Instagram ${senderId.slice(-6)}`,
+        source: "instagram",
+        extra: { external_id: "ig:" + senderId, custom_fields: { ig_user_id: senderId, ig_username: igUsername || "" } },
+      });
+      await q(
+        "INSERT INTO instagram_messages(tenant_id,lead_id,ig_user_id,ig_username,direction,body,media_url,media_type,ig_message_id) VALUES($1,$2,$3,$4,'inbound',$5,$6,$7,$8)",
+        [conn.tenant_id, lead?.id || null, senderId, igUsername, msgText, mediaUrl, mediaType, ev.message?.mid || null]
+      );
+      if (lead) {
+        await logActivity(conn.tenant_id, lead.id, null, "instagram", "Instagram DM received", msgText);
+        await recomputeLeadScore(conn.tenant_id, lead.id).catch(() => {});
+      }
+    }
+    for (const c of e.changes || []) {
+      if (c.field !== "messages") continue;
+      const v = c.value || {};
+      const senderId = v.sender?.id ? String(v.sender.id) : null;
+      const recipientId = v.recipient?.id ? String(v.recipient.id) : (e.id ? String(e.id) : null);
+      if (!senderId || !recipientId || v.message?.is_echo) continue;
+      const conn = await one("SELECT tenant_id FROM instagram_connections WHERE ig_account_id=$1 OR page_id=$1 ORDER BY created_at DESC LIMIT 1", [recipientId]);
+      if (!conn) continue;
+      const igUsername = v.sender?.username || null;
+      const msgText = v.message?.text || "[Instagram message]";
+      const { lead } = await upsertLead(conn.tenant_id, {
+        name: igUsername ? `@${igUsername}` : `Instagram ${senderId.slice(-6)}`,
+        source: "instagram",
+        extra: { external_id: "ig:" + senderId },
+      });
+      await q(
+        "INSERT INTO instagram_messages(tenant_id,lead_id,ig_user_id,ig_username,direction,body,ig_message_id) VALUES($1,$2,$3,$4,'inbound',$5,$6)",
+        [conn.tenant_id, lead?.id || null, senderId, igUsername, msgText, v.message?.mid || null]
+      );
+      if (lead) await logActivity(conn.tenant_id, lead.id, null, "instagram", "Instagram DM received", msgText);
+    }
+  }
+}
 // ---- WhatsApp Cloud API ----
 r.get("/whatsapp", wrap(async (req, res) => { const ok = await one("SELECT 1 FROM whatsapp_connections WHERE verify_token=$1", [req.query["hub.verify_token"]]); ok && req.query["hub.mode"] === "subscribe" ? res.send(req.query["hub.challenge"]) : res.sendStatus(403); }));
 r.post("/whatsapp", wrap(async (req, res) => {
@@ -84,15 +184,33 @@ r.all("/exotel/:tid", wrap(async (req, res) => { const b = { ...req.query, ...re
   if (lead) { await logActivity(tid, lead.id, agent?.id, "call", `${dir === "inbound" ? "Incoming" : "Outgoing"} call — ${outcome}`, null, { duration: dur });
     if (outcome !== "connected" && dir === "inbound") await q("UPDATE leads SET stage='missed_call' WHERE id=$1 AND stage='new_inquiry'", [lead.id]); } else { await invalidateTenantCache(tid); }
   res.sendStatus(200); }));
-// ---- Meta lead ads (leadgen) ----
+// ---- Instagram DM webhook ----
+r.get("/instagram", wrap(async (req, res) => {
+  const tok = req.query["hub.verify_token"];
+  const ok = tok && ((process.env.META_VERIFY_TOKEN && tok === process.env.META_VERIFY_TOKEN) || (await one("SELECT 1 FROM instagram_connections WHERE verify_token=$1", [tok])));
+  return ok && req.query["hub.mode"] === "subscribe" ? res.send(req.query["hub.challenge"]) : res.sendStatus(403);
+}));
+r.post("/instagram", wrap(async (req, res) => {
+  if (!verifyMetaSignature(req)) return res.sendStatus(401);
+  await handleInstagramEntries(req.body?.entry || []);
+  res.sendStatus(200);
+}));
+// ---- Meta lead ads (leadgen) & Instagram fallback ----
 r.get("/meta", (req, res) => (req.query["hub.verify_token"] && req.query["hub.verify_token"] === process.env.META_VERIFY_TOKEN ? res.send(req.query["hub.challenge"]) : res.sendStatus(403)));
 r.post("/meta", wrap(async (req, res) => {
   if (!verifyMetaSignature(req)) return res.sendStatus(401);
   res.sendStatus(200);
-  for (const e of req.body.entry || []) for (const c of e.changes || []) { if (c.field !== "leadgen") continue; const { leadgen_id, page_id, form_id, ad_id } = c.value; const pg = await one("SELECT tenant_id,page_token_enc FROM page_connections WHERE page_id=$1 AND is_active", [page_id]); if (!pg) continue;
-    const j = await (await fetch(`https://graph.facebook.com/v21.0/${leadgen_id}?access_token=${decrypt(pg.page_token_enc).token}`)).json(); if (j.error) { console.error("meta lead", j.error.message); continue; }
+  if (req.body?.object === "instagram") {
+    await handleInstagramEntries(req.body.entry || []);
+    return;
+  }
+  for (const e of req.body.entry || []) for (const c of e.changes || []) { if (c.field !== "leadgen") continue; const { leadgen_id, page_id, form_id } = c.value; const pg = await one("SELECT tenant_id,page_token_enc FROM page_connections WHERE page_id=$1 AND is_active", [page_id]); if (!pg) continue;
+    const pageToken = decrypt(pg.page_token_enc).token;
+    const fields = "field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,created_time";
+    const j = await (await fetch(`https://graph.facebook.com/v21.0/${leadgen_id}?fields=${encodeURIComponent(fields)}&access_token=${pageToken}`)).json(); if (j.error) { console.error("meta lead", j.error.message); continue; }
+    const campInfo = await resolveMetaCampaignInfo({ tid: pg.tenant_id, pageToken, leadJson: j, payloadVal: c.value });
     const f = Object.fromEntries((j.field_data || []).map((x) => [x.name, x.values?.[0]])); const known = ["full_name", "phone_number", "email", "name", "phone"]; const custom = Object.fromEntries(Object.entries(f).filter(([k]) => !known.includes(k)));
-    await upsertLead(pg.tenant_id, { name: f.full_name || f.name, phone: f.phone_number || f.phone, email: f.email, source: "facebook", extra: { external_id: leadgen_id, form_name: form_id, custom_fields: custom, campaign: j.campaign_name, ad_set: j.adset_name } }); } }));
+    await upsertLead(pg.tenant_id, { name: f.full_name || f.name, phone: f.phone_number || f.phone, email: f.email, source: "facebook", extra: { external_id: leadgen_id, form_name: form_id, custom_fields: custom, ...campInfo } }); } }));
 // ---- Public web form ----
 export const publicForms = Router();
 publicForms.post("/forms/:key", wrap(async (req, res) => { const f = await one("SELECT * FROM web_forms WHERE public_key=$1 AND active", [req.params.key]); if (!f) return res.sendStatus(404); const m = { name: "name", phone: "phone", email: "email", ...f.field_map }; const b = req.body || {};

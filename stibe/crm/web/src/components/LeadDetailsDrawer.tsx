@@ -143,6 +143,9 @@ export default function LeadDetailsDrawer({
       class_grade: lead?.class_grade || "",
       course_program: lead?.course_program || "",
       company: lead?.company || "",
+      category: lead?.category || "",
+      sub_category: lead?.sub_category || "",
+      campaign: lead?.campaign || "",
     });
     setTaskForm((f) => ({ ...f, assigned_to: lead?.assigned_to || "" }));
     setAssignOpen(false);
@@ -273,6 +276,8 @@ export default function LeadDetailsDrawer({
     Email: lead.email,
     Phone: lead.phone,
     Source: SOURCE_LABEL[lead.source] || lead.source,
+    Department: lead.category,
+    "Sub-category": lead.sub_category,
     Campaign: lead.campaign,
     "Ad set": lead.ad_set,
     Priority: lead.priority ? String(lead.priority).replace(/^./, (c) => c.toUpperCase()) : null,
@@ -410,6 +415,24 @@ export default function LeadDetailsDrawer({
                   placeholder="Course / Program"
                   value={editForm.course_program}
                   onChange={(e) => setEditForm({ ...editForm, course_program: e.target.value })}
+                />
+                <input
+                  className="input text-xs"
+                  placeholder="Department / Category"
+                  value={editForm.category || ""}
+                  onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                />
+                <input
+                  className="input text-xs"
+                  placeholder="Sub-category"
+                  value={editForm.sub_category || ""}
+                  onChange={(e) => setEditForm({ ...editForm, sub_category: e.target.value })}
+                />
+                <input
+                  className="input text-xs"
+                  placeholder="Campaign"
+                  value={editForm.campaign || ""}
+                  onChange={(e) => setEditForm({ ...editForm, campaign: e.target.value })}
                 />
               </div>
               <div className="flex justify-end gap-2">

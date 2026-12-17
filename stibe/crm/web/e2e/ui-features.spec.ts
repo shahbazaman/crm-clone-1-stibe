@@ -356,6 +356,19 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
     // Reload /forecast and confirm bar3d mode persisted
     await page.reload();
     await expect(page.locator('[data-chart-id="forecast-revenue-bar"] [data-chart-mode="bar3d"]')).toBeVisible();
+
+    // 6. Verify Marketing (/dashboard), Sales Analytics (/sales-dashboard) charts & Leads Categories render with zero errors
+    await page.goto("/dashboard");
+    await expect(page.locator('[data-chart-id="marketing-trend-line"]')).toBeVisible();
+    await expect(page.locator('[data-chart-id="marketing-leads-vs-messages-pie"]')).toBeVisible();
+
+    await page.goto("/sales-dashboard");
+    await expect(page.locator('[data-chart-id="sales-volume-trend-line"]')).toBeVisible();
+    await expect(page.locator('[data-chart-id="sales-outcome-trend-bar"]')).toBeVisible();
+    await expect(page.locator('[data-chart-id="sales-call-outcomes-bar"]')).toBeVisible();
+
+    await page.goto("/leads");
+    await expect(page.getByText("Aarav Sharma").first()).toBeVisible();
   });
 
   test("Mobile 360px Floating Pill Dock, zero horizontal overflow, and Quick Actions inline reminder", async ({ page }) => {

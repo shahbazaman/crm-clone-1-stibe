@@ -17,13 +17,14 @@ import {
 import ChartShell from "./charts/ChartShell";
 
 const COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-  "var(--chart-6)",
+  "#3b82f6",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
   "#ec4899",
+  "#06b6d4",
+  "#f97316",
+  "#6366f1",
 ];
 
 const TOOLTIP_STYLE = {
@@ -47,21 +48,27 @@ export function ForecastPipelinePie({ data }: { data: any[] }) {
         bar3d: "Pie view only (use Table icon for values)",
       }}
     >
-      {() => (
-        <div className="h-64">
-          <ResponsiveContainer>
-            <PieChart>
-              <Pie data={data} dataKey="leads" nameKey="label" innerRadius={52} outerRadius={84} paddingAngle={2}>
-                {data.map((s: any, i: number) => (
-                  <Cell key={s.slug} fill={s.color || COLORS[i % COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip contentStyle={TOOLTIP_STYLE} />
-              <Legend />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      )}
+      {() => {
+        const total = data.reduce((s, d) => s + (Number(d.leads) || 0), 0);
+        if (!total) {
+          return <p className="py-16 text-center text-sm text-muted">No leads recorded in this period.</p>;
+        }
+        return (
+          <div className="h-64">
+            <ResponsiveContainer>
+              <PieChart>
+                <Pie data={data} dataKey="leads" nameKey="label" innerRadius={52} outerRadius={84} paddingAngle={2}>
+                  {data.map((s: any, i: number) => (
+                    <Cell key={s.slug || i} fill={s.color || COLORS[i % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }}
     </ChartShell>
   );
 }
@@ -87,13 +94,16 @@ export function ForecastRevenueBar({ data }: { data: any[] }) {
               <Bar
                 dataKey="weighted_revenue"
                 name="Weighted ₹"
-                fill="var(--chart-1)"
-                fillOpacity={0.78}
+                fillOpacity={0.82}
                 stroke="var(--chart-1)"
-                strokeWidth={1.5}
+                strokeWidth={1.25}
                 strokeDasharray="4 3"
                 radius={[8, 8, 0, 0]}
-              />
+              >
+                {data.map((s: any, i: number) => (
+                  <Cell key={s.slug || i} fill={s.color || COLORS[i % COLORS.length]} />
+                ))}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -141,8 +151,8 @@ export function ForecastAdmissionsBar({ data }: { data: any[] }) {
       xKey="m"
       xLabel="Month"
       series={[
-        { key: "revenue", label: "Revenue (₹)", color: "var(--chart-1)" },
-        { key: "admissions", label: "Admissions", color: "var(--chart-2)" },
+        { key: "revenue", label: "Revenue (₹)", color: "#3b82f6" },
+        { key: "admissions", label: "Admissions", color: "#10b981" },
       ]}
       disabledModes={{
         dot: "Mixed ₹ & count scale kept in Standard view",
@@ -157,8 +167,8 @@ export function ForecastAdmissionsBar({ data }: { data: any[] }) {
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip contentStyle={TOOLTIP_STYLE} />
               <Legend />
-              <Bar dataKey="revenue" name="Revenue (₹)" fill="var(--chart-1)" radius={[8, 8, 0, 0]} />
-              <Bar dataKey="admissions" name="Admissions" fill="var(--chart-2)" radius={[8, 8, 0, 0]} />
+              <Bar dataKey="revenue" name="Revenue (₹)" fill="#3b82f6" radius={[8, 8, 0, 0]} />
+              <Bar dataKey="admissions" name="Admissions" fill="#10b981" radius={[8, 8, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -191,8 +201,8 @@ export function MarketingTrendLine({ data }: { data: any[] }) {
               {todayLabel && (
                 <ReferenceLine x={todayLabel} stroke="var(--brand)" strokeDasharray="4 3" label={{ value: "Today", fontSize: 10, fill: "var(--brand)" }} />
               )}
-              <Line dataKey="leads" name="Leads" stroke="var(--chart-2)" strokeWidth={2} dot={false} />
-              <Line dataKey="chats" name="Chats" stroke="var(--chart-4)" strokeWidth={2} dot={false} />
+              <Line dataKey="leads" name="Leads" stroke="var(--chart-2)" strokeWidth={2} dot={data.length <= 3 ? { r: 3 } : false} />
+              <Line dataKey="chats" name="Chats" stroke="var(--chart-4)" strokeWidth={2} dot={data.length <= 3 ? { r: 3 } : false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -214,21 +224,27 @@ export function MarketingLeadsVsMessagesPie({ data }: { data: { name: string; va
         bar3d: "Pie view only (use Table icon for values)",
       }}
     >
-      {() => (
-        <div className="h-52">
-          <ResponsiveContainer>
-            <PieChart>
-              <Pie data={data} dataKey="value" nameKey="name" innerRadius={48} outerRadius={74} paddingAngle={3}>
-                {data.map((e) => (
-                  <Cell key={e.name} fill={e.color} />
-                ))}
-              </Pie>
-              <Tooltip contentStyle={TOOLTIP_STYLE} />
-              <Legend />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      )}
+      {() => {
+        const total = data.reduce((s, d) => s + (Number(d.value) || 0), 0);
+        if (!total) {
+          return <p className="py-16 text-center text-sm text-muted">No leads or messages recorded in this period.</p>;
+        }
+        return (
+          <div className="h-52">
+            <ResponsiveContainer>
+              <PieChart>
+                <Pie data={data} dataKey="value" nameKey="name" innerRadius={48} outerRadius={74} paddingAngle={3}>
+                  {data.map((e) => (
+                    <Cell key={e.name} fill={e.color} />
+                  ))}
+                </Pie>
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      }}
     </ChartShell>
   );
 }
@@ -278,9 +294,9 @@ export function SalesVolumeTrendLine({ data }: { data: any[] }) {
       xLabel="Day"
       height={192}
       series={[
-        { key: "leads", label: "Leads", color: "var(--chart-1)" },
-        { key: "chats", label: "Chats", color: "var(--chart-2)" },
-        { key: "calls", label: "Calls", color: "var(--chart-5)" },
+        { key: "leads", label: "Leads", color: "#3b82f6" },
+        { key: "chats", label: "Chats", color: "#10b981" },
+        { key: "calls", label: "Calls", color: "#f59e0b" },
       ]}
     >
       {({ todayLabel }) => (
@@ -294,9 +310,9 @@ export function SalesVolumeTrendLine({ data }: { data: any[] }) {
               {todayLabel && (
                 <ReferenceLine x={todayLabel} stroke="var(--brand)" strokeDasharray="4 3" label={{ value: "Today", fontSize: 10, fill: "var(--brand)" }} />
               )}
-              <Line dataKey="leads" stroke="var(--chart-1)" strokeWidth={2} dot={false} />
-              <Line dataKey="chats" stroke="var(--chart-2)" strokeWidth={2} dot={false} />
-              <Line dataKey="calls" stroke="var(--chart-5)" strokeWidth={2} dot={false} />
+              <Line dataKey="leads" name="Leads" stroke="#3b82f6" strokeWidth={2.5} dot={data.length <= 3 ? { r: 3 } : false} />
+              <Line dataKey="chats" name="Chats" stroke="#10b981" strokeWidth={2.5} dot={data.length <= 3 ? { r: 3 } : false} />
+              <Line dataKey="calls" name="Calls" stroke="#f59e0b" strokeWidth={2.5} dot={data.length <= 3 ? { r: 3 } : false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -313,8 +329,8 @@ export function SalesOutcomeTrendBar({ data }: { data: any[] }) {
       xKey="day"
       xLabel="Day"
       series={[
-        { key: "conversions", label: "Conversions", color: "var(--chart-1)" },
-        { key: "revenue", label: "Revenue (₹)", color: "var(--chart-2)" },
+        { key: "conversions", label: "Conversions", color: "#10b981" },
+        { key: "revenue", label: "Revenue (₹)", color: "#8b5cf6" },
       ]}
       disabledModes={{
         dot: "Mixed count & ₹ scale kept in Standard view",
@@ -330,8 +346,8 @@ export function SalesOutcomeTrendBar({ data }: { data: any[] }) {
               <Tooltip contentStyle={TOOLTIP_STYLE} />
               <Legend />
               {todayLabel && <ReferenceLine x={todayLabel} stroke="var(--brand)" strokeDasharray="4 3" />}
-              <Bar dataKey="conversions" name="Conversions" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
-              <Bar dataKey="revenue" name="Revenue" fill="var(--chart-2)" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="conversions" name="Conversions" fill="#10b981" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="revenue" name="Revenue" fill="#8b5cf6" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -357,7 +373,12 @@ export function SalesCallOutcomesBar({ data }: { data: any[] }) {
               <XAxis dataKey="outcome" tick={{ fontSize: 10 }} />
               <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
               <Tooltip contentStyle={TOOLTIP_STYLE} />
-              <Bar dataKey="n" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="n" name="Calls" radius={[6, 6, 0, 0]}>
+                {data.map((entry: any, i: number) => {
+                  const map: Record<string, string> = { connected: "#10b981", answered: "#10b981", no_answer: "#f59e0b", "no answer": "#f59e0b", busy: "#f97316", failed: "#ef4444", missed: "#ef4444" };
+                  return <Cell key={entry.outcome || i} fill={map[String(entry.outcome || "").toLowerCase()] || COLORS[i % COLORS.length]} />;
+                })}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>

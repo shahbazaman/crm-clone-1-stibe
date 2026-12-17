@@ -96,6 +96,7 @@ export const ago = (d?: string | null) => {
 export const SOURCE_LABEL: Record<string, string> = {
   facebook: "Meta",
   meta: "Meta",
+  instagram: "Instagram",
   whatsapp: "WhatsApp",
   manual: "Manual",
   csv: "CSV",

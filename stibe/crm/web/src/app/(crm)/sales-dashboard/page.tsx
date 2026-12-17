@@ -196,14 +196,14 @@ export default function Sales() {
       {/* Row 4: Channel Attribution + Lifecycle Status */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <Card idx={2} title="Channel Attribution" className="lg:col-span-7">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <div className="w-full overflow-hidden">
+            <table className="w-full table-auto text-xs">
               <thead>
                 <tr className="border-b border-border text-left text-[10px] uppercase text-muted">
                   <th className="py-1.5">Lead Source</th>
                   <th className="py-1.5 text-right">Leads</th>
                   <th className="py-1.5 text-right">% Share</th>
-                  <th className="py-1.5 text-right">Chats</th>
+                  <th className="hidden py-1.5 text-right sm:table-cell">Chats</th>
                   <th className="py-1.5 text-right">Conv.</th>
                   <th className="py-1.5 text-right">Conv %</th>
                 </tr>
@@ -212,12 +212,12 @@ export default function Sales() {
                 {(d.channels || []).length ? (
                   d.channels.map((c: any) => (
                     <tr key={c.source} className="border-b border-border/40 hover:bg-subtle/60">
-                      <td className="py-1.5 font-medium">{SOURCE_LABEL[c.source] || c.source}</td>
-                      <td className="py-1.5 text-right font-mono">{c.leads}</td>
+                      <td className="py-1.5 font-medium"><span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">{SOURCE_LABEL[c.source] || c.source}</span></td>
+                      <td className="py-1.5 text-right font-mono font-semibold">{c.leads}</td>
                       <td className="py-1.5 text-right font-mono">{Math.round((c.leads * 100) / totalChannels)}%</td>
-                      <td className="py-1.5 text-right font-mono">{c.chats}</td>
-                      <td className="py-1.5 text-right font-mono">{c.conv}</td>
-                      <td className="py-1.5 text-right font-mono">{c.leads ? ((c.conv * 100) / c.leads).toFixed(1) : "0"}%</td>
+                      <td className="hidden py-1.5 text-right font-mono sm:table-cell">{c.chats}</td>
+                      <td className="py-1.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{c.conv}</td>
+                      <td className="py-1.5 text-right font-mono font-semibold">{c.leads ? ((c.conv * 100) / c.leads).toFixed(1) : "0"}%</td>
                     </tr>
                   ))
                 ) : (
@@ -246,16 +246,16 @@ export default function Sales() {
       {/* Row 5: Counselor Leaderboard + Call Heatmap (IST) + Lead Aging */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <Card idx={2} title="Counselor Leaderboard" className="lg:col-span-5">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <div className="w-full overflow-hidden">
+            <table className="w-full table-auto text-xs">
               <thead>
                 <tr className="border-b border-border text-left text-[10px] uppercase text-muted">
                   <th className="py-1.5">Counselor</th>
                   <th className="py-1.5 text-right">Leads</th>
-                  <th className="py-1.5 text-right">Chats</th>
+                  <th className="hidden py-1.5 text-right sm:table-cell">Chats</th>
                   <th className="py-1.5 text-right">Conv.</th>
-                  <th className="py-1.5 text-right">Revenue</th>
-                  <th className="py-1.5 text-right">Conv%</th>
+                  <th className="py-1.5 text-right">Rev</th>
+                  <th className="hidden py-1.5 text-right md:table-cell">Conv%</th>
                   <th className="py-1.5 text-right">Score</th>
                 </tr>
               </thead>
@@ -263,13 +263,13 @@ export default function Sales() {
                 {(d.counselors || []).length ? (
                   d.counselors.map((c: any) => (
                     <tr key={c.id} className="border-b border-border/40 hover:bg-subtle/60">
-                      <td className="max-w-[110px] truncate py-1.5 font-medium">{c.full_name}</td>
+                      <td className="max-w-[96px] truncate py-1.5 font-medium">{c.full_name}</td>
                       <td className="py-1.5 text-right font-mono">{c.leads}</td>
-                      <td className="py-1.5 text-right font-mono">{c.chats}</td>
-                      <td className="py-1.5 text-right font-mono">{c.conv}</td>
-                      <td className="py-1.5 text-right font-mono">{inr(c.revenue)}</td>
-                      <td className="py-1.5 text-right font-mono">{c.conv_pct}%</td>
-                      <td className="py-1.5 text-right font-mono font-bold text-brand">{c.score}</td>
+                      <td className="hidden py-1.5 text-right font-mono sm:table-cell">{c.chats}</td>
+                      <td className="py-1.5 text-right font-mono text-emerald-600 dark:text-emerald-400">{c.conv}</td>
+                      <td className="py-1.5 text-right font-mono text-blue-600 dark:text-blue-400">{inr(c.revenue)}</td>
+                      <td className="hidden py-1.5 text-right font-mono md:table-cell">{c.conv_pct}%</td>
+                      <td className="py-1.5 text-right font-mono font-bold"><span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">{c.score}</span></td>
                     </tr>
                   ))
                 ) : (
@@ -373,8 +373,8 @@ export default function Sales() {
 
       {/* Live Inquiries Table */}
       <Card idx={3} title="Live Inquiries — Recent records">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <div className="w-full overflow-hidden">
+          <table className="w-full table-auto text-xs">
             <thead>
               <tr className="border-b border-border text-left text-[10px] uppercase text-muted">
                 <th className="py-1.5">Consumer</th>

@@ -219,7 +219,7 @@ r.get(
               FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' AND created_at>=$2 AND created_at<$3
               GROUP BY 1
             )
-            SELECT days.day, COALESCE(l_agg.n,0) AS leads, COALESCE(w_agg.n,0) AS chats
+            SELECT to_char(days.day, 'YYYY-MM-DD') AS day, COALESCE(l_agg.n,0) AS leads, COALESCE(w_agg.n,0) AS chats
             FROM days LEFT JOIN l_agg USING (day) LEFT JOIN w_agg USING (day)
             ORDER BY days.day`,
             [t, a, b]
@@ -346,7 +346,7 @@ r.get(
             r_agg AS (
               SELECT admission_date AS day, COALESCE(sum(paid),0)::float AS rev FROM fee_admission_records WHERE tenant_id=$1 AND admission_date>=$2::date AND admission_date<$3::date GROUP BY 1
             )
-            SELECT days.day,
+            SELECT to_char(days.day, 'YYYY-MM-DD') AS day,
               COALESCE(l_agg.n,0) AS leads,
               COALESCE(w_agg.n,0) AS chats,
               COALESCE(c_agg.n,0) AS calls,

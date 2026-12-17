@@ -14,7 +14,7 @@ const MarketingTrendLine = dynamic(() => import("@/components/AnalyticsCharts").
 const MarketingLeadsVsMessagesPie = dynamic(() => import("@/components/AnalyticsCharts").then((m) => m.MarketingLeadsVsMessagesPie), { ssr: false, loading: () => <div className="h-52 animate-pulse rounded-2xl bg-subtle/60" /> });
 
 export default function Marketing() {
-  const [range, setRange] = useState("today");
+  const [range, setRange] = useState("30d");
   const { data: d, error } = useApi<any>("/dashboards/marketing?" + rq(range));
   const ads = useApi<any>("/ads/summary?" + rq(range));
   const me = useApi<any>("/me");

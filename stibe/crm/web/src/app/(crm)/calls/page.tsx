@@ -173,18 +173,18 @@ export default function Calls() {
         />
         {logTab === "logs" ? (
           <>
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <select className="input w-full sm:max-w-40" value={method} onChange={(e) => setMethod(e.target.value)}>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:max-w-lg sm:ml-auto">
+              <select className="input h-9 !py-1.5 text-xs" value={method} onChange={(e) => setMethod(e.target.value)}>
                 <option value="">All methods</option>
                 <option value="exotel">Exotel Cloud</option>
                 <option value="webrtc">Browser WebRTC</option>
                 <option value="android_sim">Android SIM</option>
               </select>
-              <select className="input w-full sm:max-w-40" value={out} onChange={(e) => setOut(e.target.value)}>
+              <select className="input h-9 !py-1.5 text-xs" value={out} onChange={(e) => setOut(e.target.value)}>
                 <option value="">All outcomes</option>
                 {["connected", "no answer", "busy", "failed"].map((o) => <option key={o}>{o}</option>)}
               </select>
-              <select className="input w-full sm:max-w-40" value={dir} onChange={(e) => setDir(e.target.value)}>
+              <select className="input h-9 !py-1.5 text-xs" value={dir} onChange={(e) => setDir(e.target.value)}>
                 <option value="">In + out</option>
                 <option value="inbound">Inbound</option>
                 <option value="outbound">Outbound</option>

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS tags (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), 
 CREATE TABLE IF NOT EXISTS custom_field_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid REFERENCES tenants(id) ON DELETE CASCADE, key text NOT NULL, label text NOT NULL, show_in_list boolean DEFAULT false, UNIQUE (tenant_id, key));
 CREATE TABLE IF NOT EXISTS campaign_category_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid REFERENCES tenants(id) ON DELETE CASCADE, name text NOT NULL, UNIQUE (tenant_id, name));
 CREATE TABLE IF NOT EXISTS campaign_categories (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid REFERENCES tenants(id) ON DELETE CASCADE, campaign text NOT NULL, category_id uuid REFERENCES campaign_category_definitions(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS lead_category_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, category text NOT NULL, sub_category text, description text, color text DEFAULT '#6366f1', created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS tenant_region_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid REFERENCES tenants(id) ON DELETE CASCADE, key text NOT NULL, label text NOT NULL, UNIQUE (tenant_id, key));
 CREATE TABLE IF NOT EXISTS campaign_region_rules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid REFERENCES tenants(id) ON DELETE CASCADE, region_key text NOT NULL, match_type text DEFAULT 'phone_prefix', pattern text NOT NULL);
 
@@ -46,7 +47,7 @@ CREATE TABLE IF NOT EXISTS leads (
   name text, phone text, email text, company text, source text DEFAULT 'manual', stage text DEFAULT 'new_inquiry',
   assigned_to uuid REFERENCES users(id) ON DELETE SET NULL, priority text DEFAULT 'medium',
   campaign text, ad_set text, ad_name text, form_name text, region text, state text, city text, board text, class_grade text,
-  qualification text, parent_name text, score int DEFAULT 0, tags text[] DEFAULT '{}', custom_fields jsonb DEFAULT '{}',
+  qualification text, parent_name text, category text, sub_category text, score int DEFAULT 0, tags text[] DEFAULT '{}', custom_fields jsonb DEFAULT '{}',
   is_promotion_contact boolean DEFAULT false, routed_from text, external_id text, converted_at timestamptz,
   last_activity_at timestamptz, deleted_at timestamptz, deleted_by uuid, created_by uuid, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
 CREATE INDEX IF NOT EXISTS leads_tenant_stage ON leads (tenant_id, stage) WHERE deleted_at IS NULL;
@@ -99,6 +100,8 @@ CREATE TABLE IF NOT EXISTS whatsapp_flow_steps (id uuid PRIMARY KEY DEFAULT gen_
 CREATE TABLE IF NOT EXISTS whatsapp_flow_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, flow_id uuid, wa_number text, step int DEFAULT 0, answers jsonb DEFAULT '{}', completed boolean DEFAULT false);
 CREATE TABLE IF NOT EXISTS whatsapp_campaigns (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, name text, template_name text, body text, status text DEFAULT 'draft', created_by uuid, scheduled_at timestamptz, created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS whatsapp_campaign_recipients (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), campaign_id uuid REFERENCES whatsapp_campaigns(id) ON DELETE CASCADE, tenant_id uuid, contact_id uuid, wa_number text, status text DEFAULT 'queued', error_code text, error_text text, wa_message_id text, updated_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS instagram_connections (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, ig_account_id text NOT NULL, ig_username text, page_id text, access_token_enc text NOT NULL, verify_token text, status text DEFAULT 'connected', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), UNIQUE (tenant_id, ig_account_id));
+CREATE TABLE IF NOT EXISTS instagram_messages (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, lead_id uuid REFERENCES leads(id) ON DELETE SET NULL, ig_user_id text NOT NULL, ig_username text, direction text NOT NULL, body text, media_url text, media_type text, ig_message_id text, status text DEFAULT 'sent', error text, category text DEFAULT 'sales', is_read boolean DEFAULT false, sent_by uuid, created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS promotion_pending_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid, recipient_id uuid, run_at timestamptz);
 
 -- ===== payments (admissions register) =====

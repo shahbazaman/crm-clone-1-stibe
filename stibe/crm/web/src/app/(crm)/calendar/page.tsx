@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { PageHeader, Modal, Field, Card } from "@/components/ui";
+import WeekProgressStrip from "@/components/WeekProgressStrip";
 import { useApi, api, download, fdate } from "@/lib/api";
 import { Download, Plus, Check, Clock, X, RefreshCw } from "lucide-react";
 
@@ -115,6 +116,19 @@ export default function Cal() {
         }
       />
       {syncMsg && <p className="text-xs text-muted">{syncMsg}</p>}
+
+      <WeekProgressStrip
+        scope="me"
+        title="This Week's Follow-ups"
+        subtitle="Click a day circle to jump the calendar & agenda"
+        selectedDay={ymd(selectedDay)}
+        onSelectDay={(d) => {
+          const [yy, mm, dd] = d.split("-").map(Number);
+          const picked = new Date(yy, mm - 1, dd);
+          setSelectedDay(picked);
+          setMonth(new Date(yy, mm - 1, 1));
+        }}
+      />
 
       <div className="grid gap-4 lg:grid-cols-3">
         {/* Calendar Board */}

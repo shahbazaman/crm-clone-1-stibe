@@ -1,14 +1,20 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PageHeader, Kpi, RangeBar, rq, Table, Modal, Field, ErrorBox, PasswordInput } from "@/components/ui";
+import WeekProgressStrip from "@/components/WeekProgressStrip";
 import { useApi, api, dur } from "@/lib/api";
 
 export default function Team() {
+  const router = useRouter();
   const [range, setRange] = useState("30d");
   const [roleF, setRoleF] = useState("");
   const [statF, setStatF] = useState("");
   const { data, reload } = useApi<any>("/team?" + rq(range));
+  const me = useApi<any>("/me");
+  const isMgr = ["admin", "sub_admin", "manager"].includes(me.data?.role || "");
+  const wk = useApi<any>(isMgr ? "/reminders/week?team=1" : null);
   const [m, setM] = useState(false);
   const [f, setF] = useState<any>({ role: "agent" });
   const [err, setErr] = useState("");
@@ -124,8 +130,96 @@ export default function Team() {
       />
       <ErrorBox msg={err} />
 
+      {isMgr && d.length > 0 && (
+        <section className="mt-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-foreground">Team Weekly Follow-up Cadence</h2>
+              <p className="text-xs text-muted">Each counselor&apos;s Monday–Sunday reminder completion. Click a day to inspect tasks.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {d.map((u) => {
+              const memberStrip = (wk.data?.team || []).find((t: any) => t.user_id === u.id);
+              const baseDays =
+                memberStrip?.days ||
+                (wk.data?.days || []).map((x: any) => ({ date: x.date, total: 0, completed: 0 }));
+              const tot = baseDays.reduce((s: number, x: any) => s + (x.total || 0), 0);
+              const done = baseDays.reduce((s: number, x: any) => s + (x.completed || 0), 0);
+              return (
+                <div key={u.id} className="bento p-4">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-foreground">{u.full_name}</div>
+                      <div className="truncate text-xs capitalize text-muted">
+                        {u.role.replace("_", " ")}
+                        {u.category ? ` · ${u.category}` : ""}
+                      </div>
+                    </div>
+                    <Link href={`/leads?assigned=${u.id}`} className="chip hover:bg-hover-bg">
+                      {u.leads} leads
+                    </Link>
+                  </div>
+                  <WeekProgressStrip
+                    compact
+                    days={baseDays}
+                    total={tot}
+                    completed={done}
+                    onSelectDay={(date) => router.push(`/reminders?assigned=${u.id}&day=${date}`)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <Modal open={m} onClose={() => setM(false)} title="Add Member">
         <ErrorBox msg={err} />
+
+      {isMgr && d.length > 0 && (
+        <section className="mt-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-foreground">Team Weekly Follow-up Cadence</h2>
+              <p className="text-xs text-muted">Each counselor&apos;s Monday–Sunday reminder completion. Click a day to inspect tasks.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {d.map((u) => {
+              const memberStrip = (wk.data?.team || []).find((t: any) => t.user_id === u.id);
+              const baseDays =
+                memberStrip?.days ||
+                (wk.data?.days || []).map((x: any) => ({ date: x.date, total: 0, completed: 0 }));
+              const tot = baseDays.reduce((s: number, x: any) => s + (x.total || 0), 0);
+              const done = baseDays.reduce((s: number, x: any) => s + (x.completed || 0), 0);
+              return (
+                <div key={u.id} className="bento p-4">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-foreground">{u.full_name}</div>
+                      <div className="truncate text-xs capitalize text-muted">
+                        {u.role.replace("_", " ")}
+                        {u.category ? ` · ${u.category}` : ""}
+                      </div>
+                    </div>
+                    <Link href={`/leads?assigned=${u.id}`} className="chip hover:bg-hover-bg">
+                      {u.leads} leads
+                    </Link>
+                  </div>
+                  <WeekProgressStrip
+                    compact
+                    days={baseDays}
+                    total={tot}
+                    completed={done}
+                    onSelectDay={(date) => router.push(`/reminders?assigned=${u.id}&day=${date}`)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Full name"><input className="input" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Email"><input className="input" onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>

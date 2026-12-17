@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare, Instagram,
+  House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare,
   Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2,
   Search, Crown, Coffee, RefreshCw, Settings, Moon, Sun, Bell, LogOut,
   Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX, Plus
@@ -30,7 +30,6 @@ const NAV = [
   ["/sales-dashboard", "Sales", TrendingUp, ["admin", "sub_admin", "manager"], null],
   ["/leads", "Leads", Users, null, "leads"],
   ["/messages", "Messages", MessageSquare, null, "whatsapp"],
-  ["/instagram", "Instagram", Instagram, null, "instagram"],
   ["/pipeline", "Pipeline", Kanban, null, "pipeline"],
   ["/calendar", "Calendar", CalendarDays, null, "calendar"],
   ["/reminders", "Tasks", SquareCheckBig, null, "reminders"],
@@ -310,8 +309,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     router.push("/login");
   };
 
+  const totalChatUnread = (unread.data?.messages || 0) + (me.data?.show_instagram !== false ? igUnread.data?.messages || 0 : 0);
+
+  const allowNav = (roles: readonly string[] | null, feat: string | null) => {
+    if (roles && u?.role && !roles.includes(u.role)) return false;
+    if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) return false;
+    return true;
+  };
+
   const renderNavLink = (h: string, l: string, IconComp: any, isCollapsed: boolean) => {
-    const on = path === h || path.startsWith(h + "/");
+    const on = path === h || path.startsWith(h + "/") || (h === "/messages" && path.startsWith("/instagram"));
     return (
       <Link
         key={h}
@@ -335,9 +342,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               {rem.data.pending > 99 ? "99+" : rem.data.pending}
             </span>
           )}
-          {isCollapsed && h === "/instagram" && igUnread.data?.messages > 0 && (
-            <span className="absolute -right-1.5 -top-1 rounded-full bg-pink-600 px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white shadow-xs">
-              {igUnread.data.messages > 99 ? "99+" : igUnread.data.messages}
+          {isCollapsed && h === "/messages" && totalChatUnread > 0 && (
+            <span className="absolute -right-1.5 -top-1 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white shadow-xs">
+              {totalChatUnread > 99 ? "99+" : totalChatUnread}
             </span>
           )}
         </span>
@@ -349,9 +356,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 {rem.data.pending > 99 ? "99+" : rem.data.pending}
               </span>
             )}
-            {h === "/instagram" && igUnread.data?.messages > 0 && (
-              <span className="ml-2 rounded-full bg-pink-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                {igUnread.data.messages > 99 ? "99+" : igUnread.data.messages}
+            {h === "/messages" && totalChatUnread > 0 && (
+              <span className="ml-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                {totalChatUnread > 99 ? "99+" : totalChatUnread}
               </span>
             )}
           </span>
@@ -407,14 +414,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           )}
 
           <nav aria-label="Workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
-            {NAV.filter(([, , , roles, feat]) => {
-              if (roles && u?.role && !(roles as readonly string[]).includes(u.role)) return false;
-              if (feat === "instagram" && u?.show_instagram === false) return false;
-              if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) {
-                if (feat !== "instagram" || u?.show_instagram !== true) return false;
-              }
-              return true;
-            }).map(([h, l, I]) => renderNavLink(h, l, I, collapsed))}
+            {NAV.filter(([, , , roles, feat]) => allowNav(roles, feat)).map(([h, l, I]) => renderNavLink(h, l, I, collapsed))}
           </nav>
 
           <div className="shrink-0 space-y-1.5 border-t border-border/70 px-2.5 py-2.5">
@@ -454,14 +454,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <nav aria-label="Mobile workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-1">
-              {NAV.filter(([, , , roles, feat]) => {
-                if (roles && u?.role && !(roles as readonly string[]).includes(u.role)) return false;
-                if (feat === "instagram" && u?.show_instagram === false) return false;
-                if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) {
-                  if (feat !== "instagram" || u?.show_instagram !== true) return false;
-                }
-                return true;
-              }).map(([h, l, I]) => renderNavLink(h, l, I, false))}
+              {NAV.filter(([, , , roles, feat]) => allowNav(roles, feat)).map(([h, l, I]) => renderNavLink(h, l, I, false))}
               {renderNavLink("/trash", "Trash", Trash2, false)}
             </nav>
             <div className="mt-2 space-y-2 border-t border-border pt-3">
@@ -607,11 +600,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <Link href="/promotions" className={`${iconBtn} hidden sm:grid`} aria-label="Promotions" title="Promotions">
               <Megaphone size={17} />
             </Link>
-            <Link href="/messages" className={iconBtn} aria-label="WhatsApp" title="WhatsApp">
+            <Link href="/messages" className={iconBtn} aria-label="Messages" title="Messages">
               <MessageCircle size={17} />
-              {unread.data?.messages > 0 && (
+              {totalChatUnread > 0 && (
                 <span className="live-pulse absolute -right-0.5 -top-0.5 rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold text-white">
-                  {unread.data.messages}
+                  {totalChatUnread}
                 </span>
               )}
             </Link>

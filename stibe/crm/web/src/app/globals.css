@@ -123,6 +123,57 @@ body{background-image:radial-gradient(#00000010 1px,transparent 1px);background-
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal;}
 ::view-transition-old(root){z-index:1;}
 ::view-transition-new(root){z-index:9999;}
+html:not(.vt-wiping),body:not(.vt-wiping){transition:background-color .42s cubic-bezier(.22,1,.36,1),color .28s ease;}
 .vt-wiping *,.vt-wiping *::before,.vt-wiping *::after{transition:none!important;}
+
+/* Claymorphism surfaces for Naume Bot AI */
+.clay-panel{
+  border-radius:28px;
+  background:linear-gradient(155deg,color-mix(in srgb,var(--card) 96%,#ffffff),color-mix(in srgb,var(--subtle) 62%,var(--card)));
+  border:1px solid color-mix(in srgb,var(--border) 65%,#ffffff);
+  box-shadow:0 24px 50px -12px rgba(24,18,16,.24),0 8px 18px -6px rgba(24,18,16,.12),inset 0 4px 10px rgba(255,255,255,.85),inset 0 -6px 14px rgba(20,16,14,.08);
+}
+.dark .clay-panel{
+  background:linear-gradient(155deg,color-mix(in srgb,var(--card) 92%,#2a2a32),color-mix(in srgb,var(--subtle) 85%,var(--card)));
+  border:1px solid rgba(255,255,255,.09);
+  box-shadow:0 26px 56px -12px rgba(0,0,0,.68),inset 0 3px 8px rgba(255,255,255,.1),inset 0 -7px 14px rgba(0,0,0,.48);
+}
+.clay-fab{
+  box-shadow:0 14px 28px -6px color-mix(in srgb,var(--brand) 52%,rgba(0,0,0,.45)),0 4px 10px -2px rgba(0,0,0,.18),inset 0 4px 8px rgba(255,255,255,.48),inset 0 -5px 10px rgba(0,0,0,.32);
+}
+.clay-chip{
+  border-radius:18px;
+  background:color-mix(in srgb,var(--card) 88%,var(--subtle));
+  border:1px solid color-mix(in srgb,var(--border) 60%,#ffffff);
+  box-shadow:0 6px 14px -4px rgba(20,16,14,.1),inset 0 3px 5px rgba(255,255,255,.82),inset 0 -3px 6px rgba(20,16,14,.07);
+}
+.dark .clay-chip{
+  background:color-mix(in srgb,var(--subtle) 88%,#27272e);
+  border:1px solid rgba(255,255,255,.08);
+  box-shadow:0 8px 16px -4px rgba(0,0,0,.45),inset 0 2px 4px rgba(255,255,255,.1),inset 0 -3px 6px rgba(0,0,0,.4);
+}
+.clay-bubble-bot{
+  border-radius:20px 20px 20px 8px;
+  background:color-mix(in srgb,var(--subtle) 78%,#ffffff);
+  border:1px solid color-mix(in srgb,var(--border) 55%,#ffffff);
+  box-shadow:0 6px 14px -4px rgba(20,16,14,.1),inset 0 3px 6px rgba(255,255,255,.85),inset 0 -3px 6px rgba(20,16,14,.07);
+}
+.dark .clay-bubble-bot{
+  background:color-mix(in srgb,var(--subtle) 92%,#24242b);
+  border:1px solid rgba(255,255,255,.08);
+  box-shadow:0 8px 18px -4px rgba(0,0,0,.46),inset 0 2px 5px rgba(255,255,255,.09),inset 0 -4px 8px rgba(0,0,0,.42);
+}
+.clay-bubble-user{
+  border-radius:20px 20px 8px 20px;
+  background:linear-gradient(145deg,color-mix(in srgb,var(--primary) 92%,#ffffff),var(--primary));
+  box-shadow:0 10px 20px -6px color-mix(in srgb,var(--primary) 42%,rgba(0,0,0,.3)),inset 0 3px 6px rgba(255,255,255,.32),inset 0 -4px 8px rgba(0,0,0,.28);
+}
+.clay-well{
+  border-radius:18px;
+  box-shadow:inset 0 3px 7px rgba(0,0,0,.09),inset 0 -2px 4px rgba(255,255,255,.65);
+}
+.dark .clay-well{
+  box-shadow:inset 0 3px 8px rgba(0,0,0,.45),inset 0 -2px 4px rgba(255,255,255,.06);
+}
 ::selection{background:color-mix(in srgb,var(--brand) 22%,transparent);color:var(--foreground);}
 button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px;}

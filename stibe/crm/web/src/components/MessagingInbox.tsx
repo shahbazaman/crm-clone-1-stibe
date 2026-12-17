@@ -295,29 +295,7 @@ export default function MessagingInbox({ initialChannel = "whatsapp" }: { initia
         title={cfg.pageTitle}
         sub={cfg.pageSub}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto whitespace-nowrap rounded-full border border-border bg-card p-0.5 shadow-2xs">
-              {visibleChannels.map((mode) => {
-                const active = effectiveChannel === mode;
-                const mCfg = CHANNEL_CONFIG[mode];
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    data-sound="tab"
-                    aria-pressed={active}
-                    onClick={() => setChannel(mode)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all ${
-                      active ? mCfg.activePillCls : "text-muted hover:bg-subtle hover:text-foreground"
-                    }`}
-                  >
-                    <ChannelIcon mode={mode} size={13} className={active ? "text-white" : mCfg.iconColorCls} />
-                    <span>{mCfg.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
+          <>
             {isWaOrIg && (
               <button
                 type="button"
@@ -374,9 +352,39 @@ export default function MessagingInbox({ initialChannel = "whatsapp" }: { initia
                 {syncingSheet ? "Syncing…" : "Sync Sheet"}
               </button>
             )}
-          </div>
+          </>
         }
       />
+
+      <div className="mb-3 flex items-center">
+        <div
+          role="tablist"
+          aria-label="Inbox channels"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-border bg-card p-1 shadow-2xs"
+        >
+          {visibleChannels.map((mode) => {
+            const active = effectiveChannel === mode;
+            const mCfg = CHANNEL_CONFIG[mode];
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                data-sound="tab"
+                aria-selected={active}
+                aria-pressed={active}
+                onClick={() => setChannel(mode)}
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  active ? mCfg.activePillCls : "text-muted hover:bg-subtle hover:text-foreground"
+                }`}
+              >
+                <ChannelIcon mode={mode} size={14} className={active ? "text-white" : mCfg.iconColorCls} />
+                <span>{mCfg.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <ErrorBox msg={err} />
       {statusMsg && (

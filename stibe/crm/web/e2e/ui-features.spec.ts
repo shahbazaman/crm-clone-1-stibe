@@ -367,7 +367,7 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
     await expect(revChart.locator("table")).toBeHidden();
     await expect(revChart.locator('[data-chart-mode="bar3d"] svg')).toBeVisible();
     const chartBox = await revChart.locator('[data-chart-mode="bar3d"] svg').boundingBox();
-    expect(chartBox?.height ?? 0).toBeGreaterThanOrEqual(250);
+    expect(chartBox?.height ?? 0).toBeGreaterThanOrEqual(295);
 
     // Reload /forecast and confirm bar3d mode persisted
     await page.reload();
@@ -379,9 +379,15 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
     await expect(page.locator('[data-chart-id="marketing-leads-vs-messages-pie"]')).toBeVisible();
 
     await page.goto("/sales-dashboard");
-    await expect(page.locator('[data-chart-id="sales-volume-trend-line"]')).toBeVisible();
+    const salesVol = page.locator('[data-chart-id="sales-volume-trend-line"]');
+    await expect(salesVol).toBeVisible();
+    await salesVol.locator('button[aria-label="Dot matrix chart view"]').click();
+    await expect(salesVol.locator('[data-chart-mode="dot"] svg')).toBeVisible();
+    const salesDotBox = await salesVol.locator('[data-chart-mode="dot"] svg').boundingBox();
+    expect(salesDotBox?.height ?? 0).toBeGreaterThanOrEqual(295);
     await expect(page.locator('[data-chart-id="sales-outcome-trend-bar"]')).toBeVisible();
     await expect(page.locator('[data-chart-id="sales-call-outcomes-bar"]')).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "sales-dashboard-large-charts.png") });
 
     await page.goto("/leads");
     await expect(page.getByText("Aarav Sharma").first()).toBeVisible();
@@ -390,15 +396,32 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
     expect(prioBox?.height ?? 99).toBeLessThanOrEqual(30);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "leads-single-line-badges.png") });
 
+    // Confirm sidebar removed Instagram link and /messages has all 5 channels in ONE horizontal row
+    const sidebarNav = page.getByRole("navigation", { name: "Workspace navigation" });
+    await expect(sidebarNav.getByRole("link", { name: "Instagram" })).toHaveCount(0);
+
     await page.goto("/messages");
-    await expect(page.getByRole("button", { name: "WhatsApp" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Instagram" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Mail" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sheets" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Other" })).toBeVisible();
-    await page.getByRole("button", { name: "Other" }).click();
+    const tabLabels = ["WhatsApp", "Instagram", "Mail", "Sheets", "Other"];
+    const tabYs: number[] = [];
+    for (const lbl of tabLabels) {
+      const tab = page.getByRole("tab", { name: lbl });
+      await expect(tab).toBeVisible();
+      const box = await tab.boundingBox();
+      expect(box).not.toBeNull();
+      tabYs.push(Math.round(box!.y));
+    }
+    expect(Math.max(...tabYs) - Math.min(...tabYs)).toBeLessThanOrEqual(2);
+    await page.getByRole("tab", { name: "Other" }).click();
     await expect(page.getByText("Other Lead Sources")).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "messages-omnichannel.png") });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "messages-single-row.png") });
+
+    // Claymorphism Naume Bot chat dialog
+    await page.click('button[aria-label="Naume Bot AI"]');
+    const botDlg = page.getByRole("dialog", { name: "Naume Bot AI CRM Assistant" });
+    await expect(botDlg).toBeVisible();
+    await expect(botDlg).toHaveClass(/clay-panel/);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "naume-bot-clay.png") });
+    await page.click('button[aria-label="Close AI chat"]');
   });
 
   test("Mobile 360px Floating Pill Dock, zero horizontal overflow, and Quick Actions inline reminder", async ({ page }) => {

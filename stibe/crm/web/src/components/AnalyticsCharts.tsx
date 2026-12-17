@@ -184,14 +184,14 @@ export function MarketingTrendLine({ data }: { data: any[] }) {
       data={data}
       xKey="day"
       xLabel="Day"
-      height={208}
+      height={260}
       series={[
         { key: "leads", label: "Leads", color: "var(--chart-2)" },
         { key: "chats", label: "Chats", color: "var(--chart-4)" },
       ]}
     >
       {({ todayLabel }) => (
-        <div className="h-52">
+        <div className="h-64">
           <ResponsiveContainer>
             <LineChart data={data}>
               <XAxis dataKey="day" tick={{ fontSize: 11 }} />
@@ -292,7 +292,7 @@ export function SalesVolumeTrendLine({ data }: { data: any[] }) {
       data={data}
       xKey="day"
       xLabel="Day"
-      height={192}
+      height={260}
       series={[
         { key: "leads", label: "Leads", color: "#3b82f6" },
         { key: "chats", label: "Chats", color: "#10b981" },
@@ -300,7 +300,7 @@ export function SalesVolumeTrendLine({ data }: { data: any[] }) {
       ]}
     >
       {({ todayLabel }) => (
-        <div className="h-48">
+        <div className="h-60">
           <ResponsiveContainer>
             <LineChart data={data}>
               <XAxis dataKey="day" tick={{ fontSize: 10 }} />
@@ -363,11 +363,11 @@ export function SalesCallOutcomesBar({ data }: { data: any[] }) {
       data={data}
       xKey="outcome"
       xLabel="Outcome"
-      height={160}
+      height={260}
       series={[{ key: "n", label: "Calls", color: "var(--chart-1)" }]}
     >
       {() => (
-        <div className="h-36">
+        <div className="h-48">
           <ResponsiveContainer>
             <BarChart data={data}>
               <XAxis dataKey="outcome" tick={{ fontSize: 10 }} />

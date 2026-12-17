@@ -31,7 +31,7 @@ const STAGE_SUBTITLES: Record<string, string> = {
   "Lead Routing": "Round-robin & campaign assignment rules",
   "Knowledge Base (RAG)": "Upload FAQs, brochures & pricing for Naume Bot + WhatsApp AI",
   "WhatsApp Flows": "Keyword & multi-step interactive customer drip flows",
-  "Instagram DM": "Instagram Direct Messaging inbox & sidebar visibility toggle",
+  "Instagram DM": "Instagram Direct Messaging inside the Messages inbox & visibility toggle",
   Automations: "Inactive lead nudges & automatic call Whisper transcription",
   "AI Usage & Retention": "Daily AI/STT quota meter & opt-in call recording retention",
   "Facebook / Meta": "Lead sync & ad accounts",
@@ -563,7 +563,7 @@ function ChannelVisibilityCard() {
   }, [channels.data]);
 
   const ITEMS = [
-    { key: "show_instagram" as const, label: "Instagram DM", desc: "Show Instagram DMs in the Inbox & sidebar" },
+    { key: "show_instagram" as const, label: "Instagram DM", desc: "Show Instagram DMs tab inside the Messages Inbox" },
     { key: "show_email" as const, label: "Mail / Email", desc: "Show Mail inbox tab & email activity threads" },
     { key: "show_sheets" as const, label: "Google Sheets", desc: "Show synced Google Sheets / CSV leads in Messages" },
     { key: "show_other" as const, label: "Other Channels", desc: "Show Web Forms, Calls & Manual leads in Messages" },

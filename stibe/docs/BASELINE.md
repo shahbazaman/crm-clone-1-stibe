@@ -19,20 +19,39 @@
 
 ---
 
-## 2. Database Query Audit (`pg_stat_statements` & `EXPLAIN ANALYZE`)
-- **`pg_stat_statements`:** Not installed on the local development Postgres instance (`relation "pg_stat_statements" does not exist`), so live production top-10 cumulative SQL counters could not be queried locally. *(Production Neon Postgres can enable `pg_stat_statements` / Neon Monitoring query stats once inspected on live Neon.)*
-- **`EXPLAIN (ANALYZE, BUFFERS)` on Core Queries (200 seeded leads, 100 calls, warm local Postgres):**
+## 2. Scale Benchmark on Synthetic Local Dataset (`50,000 leads`, `200,000 WhatsApp messages`, `100,000 call logs`)
 
-| Query Label | Planning (ms) | Execution (ms) | Root Node | Shared Hit / Read |
-|---|---:|---:|---|---:|
-| `leads_list` (`LIMIT 25`) | 0.36 | 0.11 | `Limit` | 4 / 0 |
-| `leads_search_ilike` (`name/phone/email ILIKE`) | 0.47 | 0.13 | `Limit` | 10 / 0 |
-| `calls_summary` (30d agg) | 0.24 | 0.21 | `Aggregate` | 15 / 0 |
-| `dashboard_sales_trend` (30d group) | 0.25 | 0.17 | `Aggregate` | 8 / 0 |
-| `wa_conversations` (`DISTINCT ON`) | 0.14 | 0.05 | `Unique` | 4 / 0 |
-| `reminders_due` (`LIMIT 50`) | 0.34 | 0.13 | `Limit` | 4 / 0 |
+> **IMPORTANT:** This dataset is **100% synthetic, untracked, and local only** (seeded temporarily in local WSL Postgres inside an isolated `bench-50k-local` tenant and never pushed to or executed against the production Neon database). An 8-second Postgres `statement_timeout` was set on the benchmark harness after an unconstrained `/dashboards/overview` call ran `206.6 seconds` and exhausted local DB resources.
 
-> **Caveat:** Local DB had only 200 synthetic leads so tables stay memory-resident in shared buffers (`< 1 ms`). On larger multi-tenant tables (`10k–100k+` leads), `ILIKE` on unindexed search columns (`company`, `campaign`, `ad_set`, `city`, `state`) and `regexp_replace(phone)` in `/search`, plus N+1 loops (`scoring.js` `recomputeAllScores`, `mobile.js` `/commands/pending`, `leads.js` `import`/`duplicates/merge`, `promotions.js` bulk inserts, `scheduler.js` notifications) degrade linearly with row count.
+### API Latency at 50k / 200k / 100k Scale (Before Phase 1)
+
+| Endpoint | HTTP Status | Iters | p50 (ms) | p95 (ms) | Max (ms) | Response Size |
+|---|---|---:|---:|---:|---:|---:|
+| `GET /leads?limit=25` (`page=0`) | 200 | 15 | 19.1 | 33.1 | 33.1 | 17.0 kB |
+| `GET /leads?limit=25&page=1500` (`OFFSET 37500`) | 200 | 15 | **45.0** | **57.4** | 57.4 | 17.2 kB |
+| `GET /leads?q=49999` (`ILIKE`) | 200 | 15 | 14.6 | 31.3 | 31.3 | 0.7 kB |
+| `GET /leads?q=Org%20199` (unindexed `company ILIKE`) | 200 | 15 | **33.8** | 38.8 | 38.8 | 16.9 kB |
+| `GET /search?q=98000499` (`regexp_replace` digits) | 200 | 15 | 19.5 | 29.8 | 29.8 | 1.2 kB |
+| `GET /calls?range=30d&page=0` | 200 | 15 | 34.5 | 45.2 | 45.2 | 34.5 kB |
+| `GET /calls?range=30d&page=2000` (`OFFSET 50000`) | 200 | 15 | **113.6** | **157.8** | 157.8 | 25 B |
+| `GET /dashboards/overview?range=30d` | **500 / 504** | 1 | **> 8,000** *(9,914 ms HTTP timeout; 206,564 ms unconstrained)* | **> 8,000** | 206,564.5 | Timeout |
+| `GET /dashboards/sales?range=30d` | 200 | 3 | **2,546.8** | **2,660.8** | 2,660.8 | 7.5 kB |
+| `GET /whatsapp/conversations?q=24999` (200k msgs) | 200 | 5 | **73.4** | **94.3** | 94.3 | 0.2 kB |
+
+### `EXPLAIN (ANALYZE, BUFFERS)` at 50k / 200k / 100k Scale
+
+| Query Label | Plan (ms) | Exec (ms) | Top Node | Shared Buffer Hits | Key Finding |
+|---|---:|---:|---|---:|---|
+| `leads_page_0` | 0.25 | 0.05 | `Limit` | **28** | Fast index scan |
+| `leads_deep_offset_37500` | 0.25 | **12.03** | `Limit` | **14,625** | **522x more buffer blocks scanned** vs page 0 — justifies keyset pagination |
+| `leads_search_company_ilike` | 0.52 | 9.04 | `Limit` | **5,224** | Unindexed `company` triggers seq/filter buffer scan |
+| `wa_conv_search` (200k msgs) | 0.37 | **75.91** | `Unique` | **5,215** | Unindexed `wa_number ILIKE` scan |
+| `calls_summary_30d` (100k calls) | 0.22 | **28.38** | `Aggregate` | **2,394** | Full 30d partition agg without cache |
+| `dashboard_sales_channels` | 0.35 | **47.47** | `Aggregate` | **1,574** | Lead × WA cross-aggregation |
+
+## 2B. Initial Small-Seed Database Check & `pg_stat_statements` Status
+- **`pg_stat_statements`:** Not enabled on the local WSL Postgres instance (`relation "pg_stat_statements" does not exist`). Section 5 of Phase 1 documents how to enable it on Neon and adds a read-only Admin view.
+- Earlier small-seed (`200` leads / `100` calls) `EXPLAIN ANALYZE` ran `< 0.3 ms` everywhere — masking the catastrophic `users LEFT JOIN leads LEFT JOIN exotel_call_logs` Cartesian explosion (`50,000 × 100,000 = 5B intermediate rows`) exposed by the 50k benchmark.
 
 ---
 
@@ -95,18 +114,14 @@
 
 ## 6. Ranked Real Bottlenecks (Priority Order for Phase 1)
 
-1. **Shell-Blocked 2-Wave Client Waterfall (`/leads` 3,304 ms LCP, `/calls` 0.095 CLS):**
-   `Shell.tsx` renders plain text `Loading workspace…` until `GET /me` returns, delaying child route data fetching (`/leads`, `/dashboards/overview`, `/calls`) by an entire network RTT. Replacing blocking text with a full skeleton shell + layout-sized card skeletons eliminates CLS (`0.095` -> `0`) and drops perceived/real LCP latency dramatically.
-2. **N+1 Queries & Missing Search Indexes at Scale (`scoring.js`, `mobile.js`, `leads.js`, `promotions.js`, `scheduler.js`):**
-   - `recomputeAllScores` runs 2 queries per lead (up to 1,000 queries per click).
-   - `GET /mobile/commands/pending` runs `N` parallel `isKnownNumberInTenant` queries.
-   - `POST /leads/duplicates/merge` runs `7N` sequential queries; `POST /leads/import` checks & inserts 1 row at a time.
-   - Search columns (`company`, `campaign`, `ad_set`, `city`, `state`, `phone` normalized digits) lack `pg_trgm` GIN indexes.
-3. **Uncached Dashboard Aggregates & Reference Lookups:**
-   `GET /dashboards/overview` (p50 `48 ms` local), `GET /dashboards/sales`, `/settings/sources`, `/tags`, `/campaign-categories`, `/team` re-query Postgres on every page visit. Adding 30–60s dashboard aggregate caching (`cacheWrap` / in-memory LRU with write invalidation) + `Cache-Control`/`ETag` avoids redundant Neon roundtrips.
-4. **Slow & Non-Streaming AI Chat + No Upstream Retry/Timeout Separation (`ai.js`, `/ai/chat` p95 `3.3s`, max `25.2s`):**
-   Naume Bot uses `gpt-4o` (default tier instead of `fast` or streaming) and buffers the full response (`1.2s–25s` wait, zero SSE streaming), causing user-perceived freezes and `502` timeouts under demand spikes.
-5. **Oversized Eager Bundles (`admin/dashboard` 218 kB, `crm/web/pipeline` 136 kB):**
-   `admin/dashboard` bundles Recharts eagerly (`108 kB` route chunk); `crm/web/pipeline` has `LeadDetailsDrawer` & `AddLead` bundled statically (`26.6 kB`). Dynamic splitting will trim initial JS further.
-6. **Offset Pagination & Missing Background Job Queue for Heavy Exports/Imports:**
-   Large CSV exports/imports run synchronously in request handlers; deep pages in `/leads` use `OFFSET`. Cursor/keyset support + background job status removes request-timeout risks at scale.
+1. **`/dashboards/overview` (`> 8s` timeout / `206s` crash) & `/dashboards/sales` (`2.55s` p50) Cartesian Joins + Sequential Queries:**
+   `overview` joins `users LEFT JOIN leads LEFT JOIN exotel_call_logs` (`50k × 100k = 5B intermediate rows` per agent!) and runs 11 sequential queries; `sales` joins `users LEFT JOIN leads LEFT JOIN whatsapp_messages` across 200k messages, and `cacheWrap()` bypasses caching completely when `REDIS_URL` is absent.
+2. **Shell-Blocked 2-Wave Client Waterfall (`/leads` 3,304 ms LCP, `/calls` 0.095 CLS):**
+   `Shell.tsx` renders plain text `Loading workspace…` until `GET /me` returns, delaying child route data fetching (`/leads`, `/dashboards/overview`, `/calls`) by an entire network RTT.
+3. **Deep `OFFSET` Scanning & Unindexed `ILIKE` Search Columns (`50k` leads / `100k` calls / `200k` messages):**
+   `/calls?page=2000` slows to `113.6 ms` p50 (`157.8 ms` p95) and `/leads?page=1500` reads `14,625` shared buffer pages (`522x` page 0); `company`, `campaign`, `ad_set`, `city`, `state`, `phone` digits, and `whatsapp_messages` lack `pg_trgm` GIN indexes.
+4. **Slow & Non-Streaming AI Chat (`ai.js`, `/ai/chat` p50 `1.24s`, p95 `3.32s`, max `25.2s`):**
+   Naume Bot uses heavyweight model tier (`openai/gpt-4o`) without streaming or fast routing.
+5. **N+1 Backend Loops (`scoring.js`, `mobile.js`, `leads.js`, `promotions.js`, `scheduler.js`) & Uncached Reference Lists:**
+   `recomputeAllScores`, `/commands/pending`, `duplicates/merge`, `import`, and static settings (`sources`, `tags`, `team`) hit Postgres repeatedly.
+6. **Oversized Eager Bundles (`admin/dashboard` 218 kB, `crm/web/pipeline` 136 kB).**

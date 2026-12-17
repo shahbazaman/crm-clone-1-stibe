@@ -91,6 +91,13 @@ async function setupWorkspaceAccount(page: Page) {
           total: 30000,
           paid: 30000,
         });
+        await post("/calls/webrtc-log", {
+          phone: "+919876543210",
+          direction: "outbound",
+          outcome: "connected",
+          duration_sec: 45,
+          lead_id: lead.id,
+        });
         await post("/reminders", {
           title: "Morning Discovery Call",
           due_at: `${todayYmd}T10:30:00+05:30`,
@@ -277,7 +284,7 @@ test.describe("Naume CRM UI Features 1-8 Full Verification Matrix", () => {
     await expect(page.getByText("Weekly Follow-up Cadence")).toBeVisible();
     const todayNum = Number(todayYmd.split("-")[2]);
     await page.getByRole("button", { name: new RegExp(`Today, .* ${todayNum}: 0 of 1 done`) }).click();
-    await expect(page.getByText("Morning Discovery Call")).toBeVisible();
+    await expect(page.getByText("Morning Discovery Call").first()).toBeVisible();
 
     // 3. Calendar Drag & Drop + Rollback on API error + Keyboard Move
     await page.goto("/calendar");

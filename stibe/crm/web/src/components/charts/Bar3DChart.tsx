@@ -7,7 +7,7 @@ export function Bar3DChart({
   data,
   xKey,
   series,
-  height = 220,
+  height = 260,
   todayLabel,
 }: {
   data: any[];
@@ -22,28 +22,29 @@ export function Bar3DChart({
     return <p className="py-10 text-center text-xs text-muted">No chart data for this period.</p>;
   }
 
+  const effH = Math.max(height, 260);
   const maxVal = Math.max(
     1,
     ...items.flatMap((row) => series.map((s) => Math.max(0, Number(row[s.key]) || 0)))
   );
-  const padL = 38;
+  const padL = 40;
   const padR = 16;
-  const padT = 20;
-  const padB = 34;
+  const padT = 22;
+  const padB = 36;
   const colsCount = items.length;
-  const width = Math.max(360, colsCount * Math.max(32, series.length * 18 + 14) + padL + padR);
+  const width = Math.max(420, colsCount * Math.max(42, series.length * 24 + 16) + padL + padR);
   const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const plotH = effH - padT - padB;
   const groupW = plotW / Math.max(1, colsCount);
-  const depthX = Math.min(7, Math.max(4, groupW * 0.14));
+  const depthX = Math.min(9, Math.max(5, groupW * 0.16));
   const depthY = Math.round(depthX * 0.72);
 
   return (
     <div className="relative w-full overflow-x-auto" data-chart-mode="bar3d">
       <svg
-        viewBox={`0 0 ${width} ${height}`}
+        viewBox={`0 0 ${width} ${effH}`}
         className="w-full min-w-[300px]"
-        style={{ height }}
+        style={{ height: effH }}
         role="img"
         aria-label="3D prism bar chart visualization"
       >
@@ -67,7 +68,7 @@ export function Bar3DChart({
           const isHover = hoverIdx === idx;
           const innerPad = Math.min(6, groupW * 0.12);
           const slotW = (groupW - innerPad * 2) / Math.max(1, series.length);
-          const barW = Math.min(52, Math.max(8, slotW - depthX - 2));
+          const barW = Math.min(54, Math.max(14, slotW - depthX - 2));
 
           return (
             <g
@@ -138,9 +139,9 @@ export function Bar3DChart({
               {(colsCount <= 10 || idx % Math.ceil(colsCount / 8) === 0 || isToday) && (
                 <text
                   x={gx + groupW / 2}
-                  y={height - 10}
+                  y={effH - 10}
                   textAnchor="middle"
-                  fontSize={10}
+                  fontSize={10.5}
                   fontWeight={isToday ? 700 : 500}
                   fill={isToday ? "var(--brand)" : "var(--muted)"}
                 >

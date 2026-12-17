@@ -12,7 +12,7 @@ import dynamic from "next/dynamic";
 import Logo from "./Logo";
 import InstallAppButton from "./InstallAppButton";
 import { api, useApi } from "@/lib/api";
-import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
+import { inferSoundForElement, isSoundOn, playSound, setSoundOn } from "@/lib/sound";
 import {
   applyThemeTokens,
   hydratePreferencesFromServer,
@@ -113,13 +113,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     setMenu("");
   }, [path]);
 
-  // Global micro-sound delegation for interactive UI controls
+  // Global contextual micro-sound delegation for interactive UI controls
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const el = e.target as HTMLElement | null;
       if (!el) return;
-      if (el.closest(".crm-nav-link")) return playSound("tab");
-      if (el.closest(".btn, .bento-interactive")) return playSound("click");
+      const kind = inferSoundForElement(el);
+      if (kind) playSound(kind);
     };
     document.addEventListener("click", onClick);
     const onWheel = () => {
@@ -594,9 +594,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className="ml-auto flex items-center gap-0.5">
             <button
               type="button"
-              className="grid h-9 w-9 place-items-center rounded-full bg-brand text-brand-fg shadow-xs transition-transform hover:scale-105 active:scale-95"
+              data-sound="modalOpen"
+              className="grid h-9 w-9 place-items-center rounded-full border border-border bg-white text-zinc-900 shadow-sm transition-transform hover:scale-105 hover:bg-zinc-100 active:scale-95 dark:border-white/20 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
               onClick={() => {
-                playSound("click");
                 setQuickOpen(true);
               }}
               aria-label="Quick Actions"

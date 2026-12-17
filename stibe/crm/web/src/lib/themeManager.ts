@@ -9,6 +9,7 @@ import {
   ThemeId,
 } from "@/lib/themes";
 import { api } from "@/lib/api";
+import { playSound } from "@/lib/sound";
 
 export const STORAGE_KEYS = {
   theme: "naume_theme",
@@ -71,6 +72,7 @@ export function readStoredAppearance(): { theme: ThemeId; mode: AppearanceMode }
 export function setThemeSelection(themeId: ThemeId, persistRemote = true) {
   const { mode } = readStoredAppearance();
   applyThemeTokens(themeId, mode);
+  playSound("wipe");
   if (persistRemote) {
     api("/me/preferences", { method: "PATCH", body: { theme: themeId } }).catch(() => {});
   }
@@ -83,6 +85,7 @@ export function toggleAppearanceWithWipe(
 ) {
   const { theme } = readStoredAppearance();
   const commit = () => applyThemeTokens(theme, nextMode);
+  playSound("wipe");
 
   if (persistRemote) {
     api("/me/preferences", { method: "PATCH", body: { mode: nextMode } }).catch(() => {});

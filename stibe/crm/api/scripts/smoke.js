@@ -507,4 +507,28 @@ tok = savedTok;
 const reschedAud = await pool.query("SELECT action FROM audit_log WHERE tenant_id=$1 AND action='reminder.reschedule' AND entity_id=$2", [impTenantId, remAgent.id]);
 ok("reminder reschedule records audit_log row", reschedAud.rows.length >= 1, reschedAud.rows);
 
+// Omnichannel endpoints (Mail / Google Sheets / Other) & channel visibility settings
+const mailLead = (await call("POST", A + "/leads", { name: "Priya Mail", email: "priya@example.test", source: "google_sheets", campaign: "Sheet Import 1" })).j;
+const mailConvs = await call("GET", A + "/channels/email/conversations");
+ok("/channels/email/conversations lists leads with email", mailConvs.s === 200 && mailConvs.j.some((x) => x.lead_id === mailLead.id), mailConvs.j);
+const sheetConvs = await call("GET", A + "/channels/sheets/conversations");
+ok("/channels/sheets/conversations lists sheet leads", sheetConvs.s === 200 && sheetConvs.j.some((x) => x.lead_id === mailLead.id), sheetConvs.j);
+const otherConvs = await call("GET", A + "/channels/other/conversations");
+ok("/channels/other/conversations lists non-WA/IG/Sheet leads", otherConvs.s === 200 && otherConvs.j.some((x) => x.id !== mailLead.id && x.lead_id === dupTsA), otherConvs.j);
+const noEmailSend = await call("POST", A + "/channels/email/send", { lead_id: dupTsA, subject: "Test", body: "Hello" });
+ok("POST /channels/email/send rejects lead without email → 400", noEmailSend.s === 400, noEmailSend.j);
+const mailThread = await call("GET", A + `/channels/email/messages/${mailLead.id}`);
+ok("GET /channels/email/messages/:leadId returns lead & smtp_configured flag", mailThread.s === 200 && mailThread.j.lead?.id === mailLead.id && typeof mailThread.j.smtp_configured === "boolean", mailThread.j);
+const sheetNote = await call("POST", A + "/channels/sheets/send", { lead_id: mailLead.id, body: "Called regarding brochure" });
+ok("POST /channels/sheets/send logs CRM activity note → 201", sheetNote.s === 201 && sheetNote.j.ok === true, sheetNote.j);
+const sheetMsgs = await call("GET", A + `/channels/sheets/messages/${mailLead.id}`);
+ok("GET /channels/sheets/messages/:leadId returns logged note", sheetMsgs.s === 200 && sheetMsgs.j.messages?.some((m) => /Called regarding brochure/.test(m.body)), sheetMsgs.j);
+const otherNote = await call("POST", A + "/channels/other/send", { lead_id: dupTsA, body: "Called web lead" });
+ok("POST /channels/other/send logs follow-up note → 201", otherNote.s === 201 && otherNote.j.ok === true, otherNote.j);
+
+const chVisUpd = await call("PUT", A + "/settings/channels", { show_email: false, show_sheets: true, show_other: false });
+const meVis = await call("GET", A + "/me");
+ok("PUT /settings/channels updates Mail/Sheets/Other flags independently in /me", chVisUpd.s === 200 && meVis.j.channels?.show_instagram === true && meVis.j.channels?.show_email === false && meVis.j.channels?.show_sheets === true && meVis.j.channels?.show_other === false, meVis.j?.channels);
+await call("PUT", A + "/settings/channels", { show_instagram: true, show_email: true, show_sheets: true, show_other: true });
+
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

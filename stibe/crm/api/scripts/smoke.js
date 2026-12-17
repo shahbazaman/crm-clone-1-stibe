@@ -409,4 +409,12 @@ ok("set-based recomputeAllScores succeeds", r.s === 200 && r.j.ok === true && r.
 const audImp = await call("POST", A + "/promotions/audience/import", { rows: [{ full_name: "Batch One", whatsapp: "+919876501111" }, { full_name: "Batch Two", email: "b2@acme.test" }] });
 ok("batched audience import inserts chunk", audImp.s === 200 && audImp.j.imported === 2, audImp.j);
 
+const sseRes = await fetch(base + A + "/ai/chat/stream", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+  body: JSON.stringify({ message: "hi" }),
+});
+const sseBody = await sseRes.text();
+ok("ai/chat/stream returns text/event-stream", sseRes.status === 200 && (sseRes.headers.get("content-type") || "").includes("text/event-stream") && sseBody.includes("event: sources"), { s: sseRes.status, sseBody: sseBody.slice(0, 120) });
+
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

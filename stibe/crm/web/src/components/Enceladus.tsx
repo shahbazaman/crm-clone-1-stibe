@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import { Sparkles, Send, X, ChevronRight, ChevronLeft } from "lucide-react";
-import { api } from "@/lib/api";
 
 const SUGGEST = [
   "Campaign performance overview",
@@ -35,15 +34,84 @@ export default function Enceladus() {
 
   const send = async (t: string) => {
     if (!t.trim() || busy) return;
+    const history = msgs.map((m) => ({ role: m.role, content: m.content }));
     const next = [...msgs, { role: "user" as const, content: t }];
     setMsgs(next);
     setQ("");
     setBusy(true);
     try {
-      const r = await api("/ai/chat", { method: "POST", body: { message: t, history: msgs.map((m) => ({ role: m.role, content: m.content })) } });
-      setMsgs([...next, { role: "assistant", content: r.reply, sources: r.sources || [] }]);
+      const resp = await fetch("/api/v1/crm/ai/chat/stream", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+        body: JSON.stringify({ message: t, history }),
+      });
+      if (resp.status === 401) {
+        location.href = "/login";
+        return;
+      }
+      const ctype = resp.headers.get("content-type") || "";
+      if (!resp.ok || !ctype.includes("text/event-stream") || !resp.body) {
+        const j = await resp.json().catch(() => ({}));
+        throw new Error(j.error || "AI request failed");
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let evtName = "message";
+      let accText = "";
+      let accSources: { title: string; category: string }[] = [];
+      let streamErr = "";
+      setMsgs([...next, { role: "assistant", content: "", sources: [] }]);
+
+      const handleFrame = (name: string, raw: string) => {
+        try {
+          const data = JSON.parse(raw);
+          if (name === "sources" && Array.isArray(data)) {
+            accSources = data;
+          } else if (name === "delta" && data?.delta) {
+            accText += data.delta;
+            setBusy(false);
+          } else if (name === "done") {
+            if (typeof data?.reply === "string" && data.reply) accText = data.reply;
+            if (Array.isArray(data?.sources)) accSources = data.sources;
+          } else if (name === "error") {
+            streamErr = data?.error || "AI stream error";
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+        setMsgs([
+          ...next,
+          {
+            role: "assistant",
+            content: streamErr ? "⚠ " + streamErr : accText || (busy ? "Thinking…" : ""),
+            sources: accSources,
+          },
+        ]);
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) !== -1) {
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          evtName = "message";
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) evtName = line.slice(6).trim();
+            else if (line.startsWith("data:")) handleFrame(evtName, line.slice(5).trim());
+          }
+        }
+      }
+      if (!accText && !streamErr) {
+        setMsgs([...next, { role: "assistant", content: "No response received.", sources: accSources }]);
+      }
     } catch (e: any) {
-      setMsgs([...next, { role: "assistant", content: "⚠ " + e.message }]);
+      setMsgs([...next, { role: "assistant", content: "⚠ " + (e?.message || "AI error") }]);
     }
     setBusy(false);
   };

@@ -90,6 +90,9 @@ body{background-image:radial-gradient(#00000010 1px,transparent 1px);background-
 @keyframes auth-float-a{0%,to{transform:translate(0) scale(1)}30%{transform:translate(42px,-58px) scale(1.07)}65%{transform:translate(-28px,24px) scale(.93)}}
 @keyframes auth-float-b{0%,to{transform:translate(0) scale(1)}38%{transform:translate(-55px,-42px) scale(1.1)}72%{transform:translate(34px,20px) scale(.91)}}
 @keyframes auth-logo-glow{0%,to{opacity:.22;transform:scale(.92)}50%{opacity:.7;transform:scale(1.22)}}
+@keyframes sphere-float-1{0%,to{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(0,-10px,0) scale(1.025)}}
+@keyframes sphere-float-2{0%,to{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(6px,-12px,0) scale(1.02)}}
+@keyframes sphere-float-3{0%,to{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(-5px,8px,0) scale(.975)}}
 
 .animate-bento-reveal{animation:bento-reveal-up .26s var(--ease-out) both;animation-delay:calc(min(var(--stagger-idx,0),6)*26ms);}
 .animate-bento-bar{transform-origin:bottom;animation:bento-bar-rise .32s var(--ease-out) both;animation-delay:calc(min(var(--bar-idx,0),6)*28ms);}
@@ -102,5 +105,8 @@ body{background-image:radial-gradient(#00000010 1px,transparent 1px);background-
 
 @media (prefers-reduced-motion:reduce){
   *,:before,:after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important;}
-  .live-pulse,.animate-bento-reveal,.animate-bento-bar,.animate-bento-callout,.animate-dropdown,.animate-dialog,.animate-drawer,.animate-auth-card{animation:none!important;}
+  .live-pulse,.animate-bento-reveal,.animate-bento-bar,.animate-bento-callout,.animate-dropdown,.animate-dialog,.animate-drawer,.animate-auth-card,.animate-sphere-1,.animate-sphere-2,.animate-sphere-3{animation:none!important;}
 }
+.animate-sphere-1{animation:sphere-float-1 9s ease-in-out infinite;}
+.animate-sphere-2{animation:sphere-float-2 11s ease-in-out infinite -3s;}
+.animate-sphere-3{animation:sphere-float-3 13s ease-in-out infinite -6s;}

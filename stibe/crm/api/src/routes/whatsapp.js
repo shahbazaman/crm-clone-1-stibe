@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, logActivity, normPhone } from "../util.js"; import { sendText, sendMedia, listTemplates } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { isR2Configured, createUploadPresignedUrl } from "../storage.js"; import { recomputeLeadScore } from "../scoring.js"; import { need } from "../auth.js";
+import { Router } from "express"; import { q, one, rows, wrap, bad, logActivity, normPhone, getStaticCached, invalidateStaticCache } from "../util.js"; import { sendText, sendMedia, listTemplates } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { isR2Configured, createUploadPresignedUrl } from "../storage.js"; import { recomputeLeadScore } from "../scoring.js"; import { need } from "../auth.js";
 const r = Router();
 r.get("/conversations", wrap(async (req, res) => { const cat = req.query.category; const p = [req.user.tid]; let w = ""; if (cat && cat !== "all") { p.push(cat); w = " AND category=$2"; } if (req.query.q) { p.push(`%${req.query.q}%`); w += ` AND (m.wa_number ILIKE $${p.length} OR l.name ILIKE $${p.length})`; }
   res.json(await rows(`SELECT DISTINCT ON (m.wa_number) m.wa_number, m.body last_body, m.created_at last_at, m.direction, m.category, l.id lead_id, l.name lead_name,
@@ -117,7 +117,7 @@ r.post("/classify-all", wrap(async (req, res) => {
   res.json({ classified: n });
 }));
 r.get("/templates", wrap(async (req, res) => res.json(await listTemplates(req.user.tid))));
-r.get("/quick-replies", wrap(async (req, res) => res.json(await rows("SELECT * FROM whatsapp_quick_replies WHERE tenant_id=$1 ORDER BY title", [req.user.tid]))));
-r.post("/quick-replies", wrap(async (req, res) => res.status(201).json(await one("INSERT INTO whatsapp_quick_replies(tenant_id,title,body) VALUES($1,$2,$3) RETURNING *", [req.user.tid, req.body.title, req.body.body]))));
-r.delete("/quick-replies/:id", wrap(async (req, res) => { await q("DELETE FROM whatsapp_quick_replies WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]); res.json({ ok: true }); }));
+r.get("/quick-replies", wrap(async (req, res) => res.json(await getStaticCached(req.user.tid, "wa_qr", () => rows("SELECT * FROM whatsapp_quick_replies WHERE tenant_id=$1 ORDER BY title", [req.user.tid])))));
+r.post("/quick-replies", wrap(async (req, res) => { const row = await one("INSERT INTO whatsapp_quick_replies(tenant_id,title,body) VALUES($1,$2,$3) RETURNING *", [req.user.tid, req.body.title, req.body.body]); invalidateStaticCache(req.user.tid, "wa_qr"); res.status(201).json(row); }));
+r.delete("/quick-replies/:id", wrap(async (req, res) => { await q("DELETE FROM whatsapp_quick_replies WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]); invalidateStaticCache(req.user.tid, "wa_qr"); res.json({ ok: true }); }));
 export default r;

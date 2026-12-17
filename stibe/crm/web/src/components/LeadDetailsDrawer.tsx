@@ -86,7 +86,7 @@ export interface LeadDetailsDrawerProps {
 }
 
 export default function LeadDetailsDrawer({
-  lead,
+  lead: leadProp,
   stages,
   team,
   onClose,
@@ -111,6 +111,7 @@ export default function LeadDetailsDrawer({
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [optPatch, setOptPatch] = useState<Record<string, any>>({});
   const [localErr, setLocalErr] = useState("");
   const [callMenuOpen, setCallMenuOpen] = useState(false);
   const [rtcActive, setRtcActive] = useState(false);
@@ -129,29 +130,35 @@ export default function LeadDetailsDrawer({
     return () => clearInterval(id);
   }, [rtcActive]);
 
+  const lead = leadProp ? { ...leadProp, ...optPatch } : null;
+
+  useEffect(() => {
+    setOptPatch({});
+  }, [leadProp?.id, leadProp?.updated_at]);
+
   useEffect(() => {
     setCallMenuOpen(false);
     setRtcActive(false);
     setSimLogOpen(false);
     setEditing(false);
     setEditForm({
-      name: lead?.name || "",
-      phone: lead?.phone || "",
-      email: lead?.email || "",
-      city: lead?.city || "",
-      board: lead?.board || "",
-      class_grade: lead?.class_grade || "",
-      course_program: lead?.course_program || "",
-      company: lead?.company || "",
-      category: lead?.category || "",
-      sub_category: lead?.sub_category || "",
-      campaign: lead?.campaign || "",
+      name: leadProp?.name || "",
+      phone: leadProp?.phone || "",
+      email: leadProp?.email || "",
+      city: leadProp?.city || "",
+      board: leadProp?.board || "",
+      class_grade: leadProp?.class_grade || "",
+      course_program: leadProp?.course_program || "",
+      company: leadProp?.company || "",
+      category: leadProp?.category || "",
+      sub_category: leadProp?.sub_category || "",
+      campaign: leadProp?.campaign || "",
     });
-    setTaskForm((f) => ({ ...f, assigned_to: lead?.assigned_to || "" }));
+    setTaskForm((f) => ({ ...f, assigned_to: leadProp?.assigned_to || "" }));
     setAssignOpen(false);
     setTagInputOpen(false);
     setLocalErr("");
-  }, [lead?.id]);
+  }, [leadProp?.id]);
 
   if (!lead) return null;
 
@@ -181,8 +188,15 @@ export default function LeadDetailsDrawer({
     }
   };
 
-  const patchLead = (body: Record<string, any>, sound: "save" | "delete" | "toggle" | "click" = "save", okMsg = "") =>
-    runAction(() => api("/leads/" + lead.id, { method: "PATCH", body }), sound, okMsg);
+  const patchLead = async (body: Record<string, any>, sound: "save" | "delete" | "toggle" | "click" = "save", okMsg = "") => {
+    const prevOpt = optPatch;
+    setOptPatch((cur) => ({ ...cur, ...body }));
+    try {
+      await runAction(() => api("/leads/" + lead.id, { method: "PATCH", body }), sound, okMsg);
+    } catch {
+      setOptPatch(prevOpt);
+    }
+  };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -2,10 +2,10 @@
 import { Suspense } from "react";
 import MessagingInbox from "@/components/MessagingInbox";
 
-export default function MessagesPage() {
+export default function MessagingPage() {
   return (
     <Suspense>
-      <MessagingInbox initialChannel="whatsapp" />
+      <MessagingInbox initialChannel="all" />
     </Suspense>
   );
 }

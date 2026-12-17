@@ -1,4 +1,4 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, getStages, invalidateStages, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js"; import { syncGoogleSheet } from "../integrations/google.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, bad, audit, getSetting, setSetting, getIntegration, setIntegration, getStages, invalidateStages, getStaticCached, invalidateStaticCache, mask } from "../util.js"; import { need } from "../auth.js"; import { encrypt } from "../crypto.js"; import { graph } from "../integrations/meta.js"; import { DEFAULT_DIAL_POLICY, DialPolicySchema } from "../dialPolicy.js"; import { syncGoogleSheet } from "../integrations/google.js";
 const r = Router(); const adm = need("admin", "sub_admin");
 r.get("/general", wrap(async (req, res) => { const t = await one("SELECT company_name,slug,plan,created_at FROM tenants WHERE id=$1", [req.user.tid]); res.json({ company_name: t.company_name, timezone: "Asia/Kolkata", currency: "INR", date_format: "DD/MM/YYYY", ...(await getSetting(req.user.tid, "general")), plan: t.plan, workspace: t.slug, created_at: t.created_at }); }));
 r.put("/general", adm, wrap(async (req, res) => { const { company_name, ...rest } = req.body; if (company_name) await q("UPDATE tenants SET company_name=$1 WHERE id=$2", [company_name, req.user.tid]); await setSetting(req.user.tid, "general", rest); res.json({ ok: true }); }));
@@ -14,11 +14,11 @@ r.get("/lead-columns", wrap(async (req, res) => { const found = await rows("SELE
   res.json(found.map((f) => ({ ...f, shown: sel.some((s) => s.key === f.key) }))); }));
 r.put("/lead-columns", adm, wrap(async (req, res) => { await q("DELETE FROM custom_field_definitions WHERE tenant_id=$1", [req.user.tid]); for (const k of req.body.keys || []) await q("INSERT INTO custom_field_definitions(tenant_id,key,label,show_in_list) VALUES($1,$2,$2,true)", [req.user.tid, k]); res.json({ ok: true }); }));
 for (const [path, table, cols] of [["sources", "lead_sources", ["slug", "label"]], ["tags", "tags", ["name", "color"]], ["campaign-categories", "campaign_category_definitions", ["name"]]]) {
-  r.get("/" + path, wrap(async (req, res) => res.json(await rows(`SELECT * FROM ${table} WHERE tenant_id=$1 ORDER BY 2`, [req.user.tid]))));
-  r.post("/" + path, adm, wrap(async (req, res) => { const v = cols.map((c) => req.body[c] ?? null); if (!v[0]) throw bad(cols[0] + " required"); res.status(201).json(await one(`INSERT INTO ${table}(tenant_id,${cols.join(",")}) VALUES($1,${cols.map((_, i) => "$" + (i + 2)).join(",")}) RETURNING *`, [req.user.tid, ...v])); }));
-  r.delete("/" + path + "/:id", adm, wrap(async (req, res) => { await q(`DELETE FROM ${table} WHERE id=$1 AND tenant_id=$2`, [req.params.id, req.user.tid]); res.json({ ok: true }); })); }
-r.get("/region-rules", wrap(async (req, res) => res.json({ regions: await rows("SELECT * FROM tenant_region_definitions WHERE tenant_id=$1", [req.user.tid]), rules: await rows("SELECT * FROM campaign_region_rules WHERE tenant_id=$1", [req.user.tid]) })));
-r.post("/region-rules", adm, wrap(async (req, res) => { const b = req.body; await q("INSERT INTO tenant_region_definitions(tenant_id,key,label) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [req.user.tid, b.region_key, b.label || b.region_key]); res.status(201).json(await one("INSERT INTO campaign_region_rules(tenant_id,region_key,match_type,pattern) VALUES($1,$2,$3,$4) RETURNING *", [req.user.tid, b.region_key, b.match_type || "phone_prefix", b.pattern])); }));
+  r.get("/" + path, wrap(async (req, res) => res.json(await getStaticCached(req.user.tid, "cfg_" + path, () => rows(`SELECT * FROM ${table} WHERE tenant_id=$1 ORDER BY 2`, [req.user.tid])))));
+  r.post("/" + path, adm, wrap(async (req, res) => { const v = cols.map((c) => req.body[c] ?? null); if (!v[0]) throw bad(cols[0] + " required"); const row = await one(`INSERT INTO ${table}(tenant_id,${cols.join(",")}) VALUES($1,${cols.map((_, i) => "$" + (i + 2)).join(",")}) RETURNING *`, [req.user.tid, ...v]); invalidateStaticCache(req.user.tid, "cfg_" + path); res.status(201).json(row); }));
+  r.delete("/" + path + "/:id", adm, wrap(async (req, res) => { await q(`DELETE FROM ${table} WHERE id=$1 AND tenant_id=$2`, [req.params.id, req.user.tid]); invalidateStaticCache(req.user.tid, "cfg_" + path); res.json({ ok: true }); })); }
+r.get("/region-rules", wrap(async (req, res) => res.json(await getStaticCached(req.user.tid, "cfg_regions", async () => ({ regions: await rows("SELECT * FROM tenant_region_definitions WHERE tenant_id=$1", [req.user.tid]), rules: await rows("SELECT * FROM campaign_region_rules WHERE tenant_id=$1", [req.user.tid]) })))));
+r.post("/region-rules", adm, wrap(async (req, res) => { const b = req.body; await q("INSERT INTO tenant_region_definitions(tenant_id,key,label) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [req.user.tid, b.region_key, b.label || b.region_key]); const row = await one("INSERT INTO campaign_region_rules(tenant_id,region_key,match_type,pattern) VALUES($1,$2,$3,$4) RETURNING *", [req.user.tid, b.region_key, b.match_type || "phone_prefix", b.pattern]); invalidateStaticCache(req.user.tid, "cfg_regions"); res.status(201).json(row); }));
 r.get("/whatsapp", wrap(async (req, res) => res.json({ connections: await rows("SELECT id,phone_number_id,waba_id,display_number,status FROM whatsapp_connections WHERE tenant_id=$1", [req.user.tid]), flows: await rows("SELECT * FROM whatsapp_flows WHERE tenant_id=$1", [req.user.tid]), autoreply: await getSetting(req.user.tid, "wa_autoreply", { enabled: false, message: "", ai: false }) })));
 r.put("/whatsapp/autoreply", adm, wrap(async (req, res) => { await setSetting(req.user.tid, "wa_autoreply", req.body); res.json({ ok: true }); }));
 r.post("/whatsapp/connect", adm, wrap(async (req, res) => { const { phone_number_id, waba_id, token, display_number } = req.body; if (!phone_number_id || !token) throw bad("phone_number_id and token required");
@@ -26,8 +26,8 @@ r.post("/whatsapp/connect", adm, wrap(async (req, res) => { const { phone_number
   res.status(201).json(await one("INSERT INTO whatsapp_connections(tenant_id,phone_number_id,waba_id,display_number,access_token_enc,verify_token,status) VALUES($1,$2,$3,$4,$5,$6,'connected') RETURNING id,phone_number_id,verify_token,status", [req.user.tid, phone_number_id, waba_id, display_number, encrypt({ token }), verify])); }));
 r.get("/integrations/:provider", wrap(async (req, res) => res.json(mask(await getIntegration(req.user.tid, req.params.provider)))));
 r.put("/integrations/:provider", adm, wrap(async (req, res) => { const cur = await getIntegration(req.user.tid, req.params.provider); const next = { ...cur }; for (const [k, v] of Object.entries(req.body)) if (v !== "••••••" && v !== "") next[k] = v; await setIntegration(req.user.tid, req.params.provider, next); await audit(req, "integration.save", "integration", req.params.provider); res.json({ ok: true }); }));
-r.get("/exophones", wrap(async (req, res) => res.json(await rows("SELECT * FROM tenant_exophones WHERE tenant_id=$1", [req.user.tid]))));
-r.post("/exophones", adm, wrap(async (req, res) => res.status(201).json(await one("INSERT INTO tenant_exophones(tenant_id,number,label,is_default) VALUES($1,$2,$3,$4) RETURNING *", [req.user.tid, req.body.number, req.body.label, !!req.body.is_default]))));
+r.get("/exophones", wrap(async (req, res) => res.json(await getStaticCached(req.user.tid, "cfg_exophones", () => rows("SELECT * FROM tenant_exophones WHERE tenant_id=$1", [req.user.tid])))));
+r.post("/exophones", adm, wrap(async (req, res) => { const row = await one("INSERT INTO tenant_exophones(tenant_id,number,label,is_default) VALUES($1,$2,$3,$4) RETURNING *", [req.user.tid, req.body.number, req.body.label, !!req.body.is_default]); invalidateStaticCache(req.user.tid, "cfg_exophones"); res.status(201).json(row); }));
 r.get("/meta", wrap(async (req, res) => res.json({ connection: await one("SELECT id,user_name,status,created_at FROM meta_connections WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1", [req.user.tid]), pages: await rows("SELECT id,page_id,page_name,is_active FROM page_connections WHERE tenant_id=$1", [req.user.tid]), accounts: await rows("SELECT id,ad_account_id,name,is_active FROM ad_account_connections WHERE tenant_id=$1", [req.user.tid]) })));
 r.post("/meta/connect", adm, wrap(async (req, res) => { const token = req.body.token; if (!token) throw bad("Access token required"); const me = await (await fetch(`https://graph.facebook.com/v21.0/me?access_token=${token}`)).json(); if (me.error) throw bad(me.error.message);
   await q("DELETE FROM meta_connections WHERE tenant_id=$1", [req.user.tid]); await q("INSERT INTO meta_connections(tenant_id,token_enc,user_name) VALUES($1,$2,$3)", [req.user.tid, encrypt({ token }), me.name]);
@@ -117,7 +117,7 @@ r.put("/retention", adm, wrap(async (req, res) => {
 }));
 
 r.get("/lead-categories", wrap(async (req, res) => {
-  res.json(await rows("SELECT * FROM lead_category_definitions WHERE tenant_id=$1 ORDER BY category ASC, sub_category ASC NULLS FIRST", [req.user.tid]));
+  res.json(await getStaticCached(req.user.tid, "cfg_lead_cats", () => rows("SELECT * FROM lead_category_definitions WHERE tenant_id=$1 ORDER BY category ASC, sub_category ASC NULLS FIRST", [req.user.tid])));
 }));
 r.post("/lead-categories", adm, wrap(async (req, res) => {
   const category = String(req.body?.category || "").trim();
@@ -131,16 +131,19 @@ r.post("/lead-categories", adm, wrap(async (req, res) => {
   );
   if (existing) {
     const upd = await one("UPDATE lead_category_definitions SET color=$1, description=$2 WHERE id=$3 RETURNING *", [color, desc, existing.id]);
+    invalidateStaticCache(req.user.tid, "cfg_lead_cats");
     return res.json(upd);
   }
   const row = await one(
     "INSERT INTO lead_category_definitions(tenant_id,category,sub_category,description,color) VALUES($1,$2,$3,$4,$5) RETURNING *",
     [req.user.tid, category, sub, desc, color]
   );
+  invalidateStaticCache(req.user.tid, "cfg_lead_cats");
   res.status(201).json(row);
 }));
 r.delete("/lead-categories/:id", adm, wrap(async (req, res) => {
   await q("DELETE FROM lead_category_definitions WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]);
+  invalidateStaticCache(req.user.tid, "cfg_lead_cats");
   res.json({ ok: true });
 }));
 

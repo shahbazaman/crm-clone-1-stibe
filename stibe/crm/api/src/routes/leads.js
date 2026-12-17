@@ -175,11 +175,11 @@ r.post("/duplicates/merge", wrap(async (req, res) => {
   );
   if (!primaryLead) throw bad("Primary lead not found", 404);
   const mergeIds = duplicates.filter((d) => d && d !== primary);
-  for (const d of mergeIds) {
+  if (mergeIds.length) {
     for (const t of ["activities", "notes", "reminders", "exotel_call_logs", "whatsapp_messages", "instagram_messages"]) {
-      await q(`UPDATE ${t} SET lead_id=$1 WHERE lead_id=$2 AND tenant_id=$3`, [primary, d, req.user.tid]);
+      await q(`UPDATE ${t} SET lead_id=$1 WHERE lead_id=ANY($2::uuid[]) AND tenant_id=$3`, [primary, mergeIds, req.user.tid]);
     }
-    await q("UPDATE leads SET deleted_at=now(), deleted_by=$2 WHERE id=$1 AND tenant_id=$3", [d, req.user.uid, req.user.tid]);
+    await q("UPDATE leads SET deleted_at=now(), deleted_by=$2 WHERE id=ANY($1::uuid[]) AND tenant_id=$3", [mergeIds, req.user.uid, req.user.tid]);
   }
   await audit(req, "lead.merge", "lead", primary, { merged: mergeIds });
   res.json({ ok: true, merged: mergeIds.length });
@@ -196,10 +196,57 @@ r.post("/", wrap(async (req, res) => {
   await audit(req, "lead.create", "lead", l.id); res.status(201).json(fresh || { ...l, score });
 }));
 r.post("/import", wrap(async (req, res) => { // body: { rows:[{name,phone,email,...}], source }
-  let ok = 0, skipped = 0; for (const x of req.body.rows || []) { const phone = normPhone(x.phone); if (!x.name && !phone) { skipped++; continue; }
-    const ex = phone && await one("SELECT id FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL", [req.user.tid, phone]); if (ex) { skipped++; continue; }
-    await q("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,category,sub_category,city,state,board,class_grade,created_by,last_activity_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())", [req.user.tid, x.name, phone, x.email, req.body.source || "csv", x.campaign, x.category || null, x.sub_category || null, x.city, x.state, x.board, x.class_grade, req.user.uid]); ok++; }
-  await audit(req, "lead.import", "lead", null, { imported: ok, skipped }); res.json({ imported: ok, skipped });
+  const inputRows = Array.isArray(req.body.rows) ? req.body.rows : [];
+  const prepared = [];
+  const phonesToCheck = new Set();
+  let skipped = 0;
+  for (const x of inputRows) {
+    const phone = normPhone(x.phone);
+    if (!x.name && !phone) {
+      skipped++;
+      continue;
+    }
+    if (phone) phonesToCheck.add(phone);
+    prepared.push({
+      name: x.name || null,
+      phone: phone || null,
+      email: x.email || null,
+      campaign: x.campaign || null,
+      category: x.category || null,
+      sub_category: x.sub_category || null,
+      city: x.city || null,
+      state: x.state || null,
+      board: x.board || null,
+      class_grade: x.class_grade || null,
+    });
+  }
+  const existingSet = new Set();
+  if (phonesToCheck.size) {
+    const found = await rows(
+      "SELECT DISTINCT phone FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL AND phone=ANY($2::text[])",
+      [req.user.tid, [...phonesToCheck]]
+    );
+    for (const r of found) existingSet.add(r.phone);
+  }
+  const toInsert = [];
+  for (const p of prepared) {
+    if (p.phone && existingSet.has(p.phone)) {
+      skipped++;
+      continue;
+    }
+    if (p.phone) existingSet.add(p.phone);
+    toInsert.push(p);
+  }
+  if (toInsert.length) {
+    await q(
+      `INSERT INTO leads(tenant_id,name,phone,email,source,campaign,category,sub_category,city,state,board,class_grade,created_by,last_activity_at)
+       SELECT $1, r.name, r.phone, r.email, $2, r.campaign, r.category, r.sub_category, r.city, r.state, r.board, r.class_grade, $3, now()
+       FROM jsonb_to_recordset($4::jsonb) AS r(name text, phone text, email text, campaign text, category text, sub_category text, city text, state text, board text, class_grade text)`,
+      [req.user.tid, req.body.source || "csv", req.user.uid, JSON.stringify(toInsert)]
+    );
+  }
+  await audit(req, "lead.import", "lead", null, { imported: toInsert.length, skipped });
+  res.json({ imported: toInsert.length, skipped });
 }));
 r.post("/bulk-assign", wrap(async (req, res) => { const { ids, filter, assigned_to } = req.body; if (!assigned_to) throw bad("assigned_to required");
   let n; if (ids?.length) n = (await q("UPDATE leads SET assigned_to=$1, updated_at=now() WHERE tenant_id=$2 AND id=ANY($3::uuid[])", [assigned_to, req.user.tid, ids])).rowCount;

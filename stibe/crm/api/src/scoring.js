@@ -33,14 +33,85 @@ export async function recomputeLeadScore(tid, leadId) {
   return score;
 }
 
-/** Recompute lead scores for up to 500 active leads in a tenant. */
+/** Recompute lead scores for up to 500 active leads in a tenant in a single batched CTE query. */
 export async function recomputeAllScores(tid, limit = 500) {
-  const list = await rows(
-    "SELECT id FROM leads WHERE tenant_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT $2",
+  const res = await q(
+    `WITH target AS (
+       SELECT l.id, l.phone, l.email, l.priority, s.is_won, s.is_lost
+       FROM leads l
+       LEFT JOIN pipeline_stages s ON s.tenant_id=l.tenant_id AND s.slug=l.stage
+       WHERE l.tenant_id=$1 AND l.deleted_at IS NULL
+       ORDER BY l.updated_at DESC
+       LIMIT $2
+     ),
+     call_agg AS (
+       SELECT lead_id,
+              count(*) FILTER (WHERE outcome='connected')::int AS connected_calls,
+              count(*)::int AS total_calls
+       FROM exotel_call_logs
+       WHERE tenant_id=$1 AND lead_id IN (SELECT id FROM target)
+       GROUP BY lead_id
+     ),
+     wa_agg AS (
+       SELECT lead_id,
+              count(*) FILTER (WHERE direction='in')::int AS wa_in,
+              count(*)::int AS wa_total
+       FROM whatsapp_messages
+       WHERE tenant_id=$1 AND lead_id IN (SELECT id FROM target)
+       GROUP BY lead_id
+     ),
+     act_agg AS (
+       SELECT lead_id, count(*)::int AS acts
+       FROM activities
+       WHERE tenant_id=$1 AND lead_id IN (SELECT id FROM target)
+       GROUP BY lead_id
+     ),
+     fee_agg AS (
+       SELECT lead_id, COALESCE(sum(paid),0)::float AS paid
+       FROM fee_admission_records
+       WHERE tenant_id=$1 AND lead_id IN (SELECT id FROM target)
+       GROUP BY lead_id
+     ),
+     scored AS (
+       SELECT t.id,
+         GREATEST(0, LEAST(100, ROUND(
+           CASE
+             WHEN t.is_lost THEN LEAST(15,
+               10
+               + CASE WHEN t.phone IS NOT NULL AND t.phone<>'' THEN 10 ELSE 0 END
+               + CASE WHEN t.email IS NOT NULL AND t.email<>'' THEN 8 ELSE 0 END
+               + LEAST(20, COALESCE(c.connected_calls,0) * 10 + GREATEST(0, COALESCE(c.total_calls,0) - COALESCE(c.connected_calls,0)) * 2)
+               + LEAST(20, COALESCE(w.wa_in,0) * 8 + GREATEST(0, COALESCE(w.wa_total,0) - COALESCE(w.wa_in,0)) * 2)
+               + LEAST(12, COALESCE(a.acts,0) * 2)
+               + CASE t.priority WHEN 'urgent' THEN 15 WHEN 'high' THEN 10 WHEN 'medium' THEN 5 ELSE 0 END
+             )
+             WHEN COALESCE(f.paid,0) > 0 OR t.is_won THEN GREATEST(90,
+               10
+               + CASE WHEN t.phone IS NOT NULL AND t.phone<>'' THEN 10 ELSE 0 END
+               + CASE WHEN t.email IS NOT NULL AND t.email<>'' THEN 8 ELSE 0 END
+               + LEAST(20, COALESCE(c.connected_calls,0) * 10 + GREATEST(0, COALESCE(c.total_calls,0) - COALESCE(c.connected_calls,0)) * 2)
+               + LEAST(20, COALESCE(w.wa_in,0) * 8 + GREATEST(0, COALESCE(w.wa_total,0) - COALESCE(w.wa_in,0)) * 2)
+               + LEAST(12, COALESCE(a.acts,0) * 2)
+               + CASE t.priority WHEN 'urgent' THEN 15 WHEN 'high' THEN 10 WHEN 'medium' THEN 5 ELSE 0 END
+             )
+             ELSE
+               10
+               + CASE WHEN t.phone IS NOT NULL AND t.phone<>'' THEN 10 ELSE 0 END
+               + CASE WHEN t.email IS NOT NULL AND t.email<>'' THEN 8 ELSE 0 END
+               + LEAST(20, COALESCE(c.connected_calls,0) * 10 + GREATEST(0, COALESCE(c.total_calls,0) - COALESCE(c.connected_calls,0)) * 2)
+               + LEAST(20, COALESCE(w.wa_in,0) * 8 + GREATEST(0, COALESCE(w.wa_total,0) - COALESCE(w.wa_in,0)) * 2)
+               + LEAST(12, COALESCE(a.acts,0) * 2)
+               + CASE t.priority WHEN 'urgent' THEN 15 WHEN 'high' THEN 10 WHEN 'medium' THEN 5 ELSE 0 END
+           END
+         )))::int AS next_score
+       FROM target t
+       LEFT JOIN call_agg c ON c.lead_id=t.id
+       LEFT JOIN wa_agg w ON w.lead_id=t.id
+       LEFT JOIN act_agg a ON a.lead_id=t.id
+       LEFT JOIN fee_agg f ON f.lead_id=t.id
+     )
+     UPDATE leads l SET score = s.next_score FROM scored s WHERE l.id = s.id`,
     [tid, limit]
   );
-  for (const r of list) {
-    await recomputeLeadScore(tid, r.id);
-  }
-  return list.length;
+  return res.rowCount || 0;
 }

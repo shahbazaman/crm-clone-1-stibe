@@ -201,11 +201,16 @@ r.post(
       const m = String(raw || "").match(/\[[\s\S]*\]/);
       let arr = [];
       if (m) try { arr = JSON.parse(m[0]); } catch {}
+      const igList = [], catList = [];
       for (let j = 0; j < batch.length; j++) {
         const rawLbl = String(arr[j] || "").toLowerCase().trim();
-        const cat = cats.has(rawLbl) ? rawLbl : "sales";
-        await q("UPDATE instagram_messages SET category=$1 WHERE tenant_id=$2 AND ig_user_id=$3", [cat, req.user.tid, batch[j].ig_user_id]);
+        igList.push(batch[j].ig_user_id);
+        catList.push(cats.has(rawLbl) ? rawLbl : "sales");
       }
+      await q(
+        "UPDATE instagram_messages m SET category = v.cat FROM (SELECT unnest($2::text[]) AS ig, unnest($3::text[]) AS cat) v WHERE m.tenant_id=$1 AND m.ig_user_id=v.ig",
+        [req.user.tid, igList, catList]
+      );
     }
     res.json({ classified: convs.length });
   })

@@ -230,13 +230,23 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   }, [brk, brkSecs, brkAlertedSound, notifs.reload]);
 
   const setBreak = async (kind: string | null) => {
-    const res = await api<any>("/work/break", { method: "POST", body: { kind } });
+    const prevBrk = brk;
+    const prevStarted = brkStartedAt;
+    const prevSecs = brkSecs;
     setBrk(kind);
-    setBrkStartedAt(kind ? res?.started_at || new Date().toISOString() : null);
+    setBrkStartedAt(kind ? new Date().toISOString() : null);
     setBrkSecs(0);
     setBrkAlertDismissed(false);
     setBrkAlertedSound(false);
     setMenu("");
+    try {
+      const res = await api<any>("/work/break", { method: "POST", body: { kind } });
+      if (kind && res?.started_at) setBrkStartedAt(res.started_at);
+    } catch {
+      setBrk(prevBrk);
+      setBrkStartedAt(prevStarted);
+      setBrkSecs(prevSecs);
+    }
   };
 
   const toggleSidebar = () => {

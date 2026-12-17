@@ -86,37 +86,35 @@ export async function checkOverlongBreaks(onlyUserId = null) {
     params
   );
 
-  for (const seg of claimed) {
-    const u = await one("SELECT full_name FROM users WHERE id=$1", [seg.user_id]);
-    const label = seg.break_kind ? `${seg.break_kind} break` : "break";
-    const name = u?.full_name || "Team member";
+    const userIds = [...new Set(claimed.map((s) => s.user_id).filter(Boolean))];
+    const tenantIds = [...new Set(claimed.map((s) => s.tenant_id).filter(Boolean))];
+    const [uRows, mgrRows] = await Promise.all([
+      userIds.length ? rows("SELECT id, full_name FROM users WHERE id=ANY($1::uuid[])", [userIds]) : [],
+      tenantIds.length ? rows("SELECT id, tenant_id FROM users WHERE tenant_id=ANY($1::uuid[]) AND is_active AND role IN ('admin','sub_admin','manager')", [tenantIds]) : [],
+    ]);
+    const userNames = new Map(uRows.map((u) => [u.id, u.full_name]));
+    const mgrsByTenant = new Map();
+    for (const m of mgrRows) {
+      if (!mgrsByTenant.has(m.tenant_id)) mgrsByTenant.set(m.tenant_id, []);
+      mgrsByTenant.get(m.tenant_id).push(m.id);
+    }
 
-    await q(
-      "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/overview')",
-      [
-        seg.tenant_id,
-        seg.user_id,
-        "Break exceeded 1 hour",
-        `You have been on a ${label} for over 60 minutes. Click End break when you resume.`,
-      ]
-    ).catch(() => {});
-
-    const managers = await rows(
-      "SELECT id FROM users WHERE tenant_id=$1 AND is_active AND role IN ('admin','sub_admin','manager') AND id<>$2",
-      [seg.tenant_id, seg.user_id]
-    );
-    for (const mgr of managers) {
+    const notifT = [], notifU = [], notifTitle = [], notifBody = [], notifLink = [];
+    for (const seg of claimed) {
+      const label = seg.break_kind ? `${seg.break_kind} break` : "break";
+      const name = userNames.get(seg.user_id) || "Team member";
+      notifT.push(seg.tenant_id); notifU.push(seg.user_id); notifTitle.push("Break exceeded 1 hour"); notifBody.push(`You have been on a ${label} for over 60 minutes. Click End break when you resume.`); notifLink.push("/overview");
+      for (const mgrId of mgrsByTenant.get(seg.tenant_id) || []) {
+        if (mgrId === seg.user_id) continue;
+        notifT.push(seg.tenant_id); notifU.push(mgrId); notifTitle.push(`Long break alert: ${name}`); notifBody.push(`${name} has been on a ${label} for over 1 hour.`); notifLink.push("/reports?tab=work-activity");
+      }
+    }
+    if (notifT.length) {
       await q(
-        "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/reports?tab=work-activity')",
-        [
-          seg.tenant_id,
-          mgr.id,
-          `Long break alert: ${name}`,
-          `${name} has been on a ${label} for over 1 hour.`,
-        ]
+        "INSERT INTO notifications(tenant_id,user_id,title,body,link) SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[])",
+        [notifT, notifU, notifTitle, notifBody, notifLink]
       ).catch(() => {});
     }
-  }
   return claimed.length;
 }
 
@@ -136,10 +134,16 @@ export async function scanDueReminders() {
        )
      LIMIT 200`
   );
-  for (const r of due) {
+  if (due.length) {
     await q(
-      "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/reminders')",
-      [r.tenant_id, r.assigned_to, "Reminder due: " + r.title, "Follow-up task requires attention"]
+      "INSERT INTO notifications(tenant_id,user_id,title,body,link) SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[])",
+      [
+        due.map((r) => r.tenant_id),
+        due.map((r) => r.assigned_to),
+        due.map((r) => "Reminder due: " + r.title),
+        due.map(() => "Follow-up task requires attention"),
+        due.map(() => "/reminders"),
+      ]
     ).catch(() => {});
   }
   return due.length;
@@ -167,12 +171,18 @@ export async function scanInactiveLeads() {
        LIMIT 30`,
       [row.tenant_id, String(hours)]
     );
-    for (const l of stale) {
+    if (stale.length) {
       await q(
-        "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,$5)",
-        [row.tenant_id, l.assigned_to || null, `Inactive lead (${hours}h+): ${l.name || l.phone}`, "No call or message recorded recently — follow up today", `/leads?open=${l.id}`]
+        "INSERT INTO notifications(tenant_id,user_id,title,body,link) SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[])",
+        [
+          stale.map(() => row.tenant_id),
+          stale.map((l) => l.assigned_to || null),
+          stale.map((l) => `Inactive lead (${hours}h+): ${l.name || l.phone}`),
+          stale.map(() => "No call or message recorded recently — follow up today"),
+          stale.map((l) => `/leads?open=${l.id}`),
+        ]
       ).catch(() => {});
-      nudged++;
+      nudged += stale.length;
     }
   }
   return nudged;

@@ -299,6 +299,46 @@ async function isKnownNumberInTenant(tenantId, rawNumber, isTest = false) {
   return Boolean(r?.known);
 }
 
+async function getKnownNumbersSet(tenantId, items = []) {
+  const valid = items.filter((c) => !c.isTest && c.number);
+  if (!valid.length) return new Set();
+  const rawNums = [];
+  const digitNums = [];
+  for (const c of valid) {
+    const norm = normPhone(c.number) || String(c.number || "").trim();
+    const digits = norm.replace(/\D/g, "").slice(-10);
+    if (norm) {
+      rawNums.push(norm);
+      digitNums.push(digits);
+    }
+  }
+  if (!rawNums.length) return new Set();
+  const found = await rows(
+    `WITH inputs AS (
+       SELECT unnest($2::text[]) AS raw, unnest($3::text[]) AS tail
+     )
+     SELECT DISTINCT i.raw
+     FROM inputs i
+     WHERE EXISTS (
+       SELECT 1 FROM leads l
+       WHERE l.tenant_id=$1 AND l.deleted_at IS NULL
+         AND (l.phone = i.raw OR (i.tail <> '' AND length(i.tail) >= 6 AND right(regexp_replace(COALESCE(l.phone,''), '\\D', '', 'g'), 10) = i.tail))
+     )
+     OR EXISTS (
+       SELECT 1 FROM contacts c
+       WHERE c.tenant_id=$1
+         AND (c.phone = i.raw OR c.whatsapp = i.raw OR (i.tail <> '' AND length(i.tail) >= 6 AND (right(regexp_replace(COALESCE(c.phone,''), '\\D', '', 'g'), 10) = i.tail OR right(regexp_replace(COALESCE(c.whatsapp,''), '\\D', '', 'g'), 10) = i.tail)))
+     )
+     OR EXISTS (
+       SELECT 1 FROM exotel_call_logs x
+       WHERE x.tenant_id=$1
+         AND (x.to_number = i.raw OR x.from_number = i.raw OR (i.tail <> '' AND length(i.tail) >= 6 AND (right(regexp_replace(COALESCE(x.to_number,''), '\\D', '', 'g'), 10) = i.tail OR right(regexp_replace(COALESCE(x.from_number,''), '\\D', '', 'g'), 10) = i.tail)))
+     )`,
+    [tenantId, rawNums, digitNums]
+  );
+  return new Set(found.map((r) => r.raw));
+}
+
 // 3. Pending unexpired 'sent' commands for this device (fallback polling when FCM unavailable)
 r.get(
   "/commands/pending",
@@ -313,21 +353,22 @@ r.get(
        ORDER BY c.created_at DESC LIMIT 20`,
       [req.device.tenant_id, req.device.id]
     );
-    const knownFlags = await Promise.all(
-      list.map((c) => isKnownNumberInTenant(req.device.tenant_id, c.number, Boolean(c.isTest)))
-    );
+    const knownSet = await getKnownNumbersSet(req.device.tenant_id, list);
     res.json(
-      list.map((c, idx) => ({
-        id: c.id,
-        ...(c.isTest ? {} : { number: c.number }),
-        isTest: Boolean(c.isTest),
-        isKnownNumber: knownFlags[idx],
-        contactName: c.contactName,
-        note: c.note,
-        status: c.status,
-        expiresAt: c.expiresAt,
-        requestedBy: { name: c.requester_name },
-      }))
+      list.map((c) => {
+        const norm = normPhone(c.number) || String(c.number || "").trim();
+        return {
+          id: c.id,
+          ...(c.isTest ? {} : { number: c.number }),
+          isTest: Boolean(c.isTest),
+          isKnownNumber: !c.isTest && Boolean(norm) && knownSet.has(norm),
+          contactName: c.contactName,
+          note: c.note,
+          status: c.status,
+          expiresAt: c.expiresAt,
+          requestedBy: { name: c.requester_name },
+        };
+      })
     );
   })
 );

@@ -82,6 +82,18 @@ export async function setSetting(tid, key, value) {
   );
   cfgCache.delete(`set:${tid}:${key}`);
 }
+export async function getStaticCached(tid, name, loader, ttlMs = 120_000) {
+  const ck = `st:${tid}:${name}`;
+  const hit = lruGet(ck);
+  if (hit !== undefined) return hit;
+  const val = await loader();
+  if (cfgCache.has(ck)) cfgCache.delete(ck);
+  cfgCache.set(ck, { val: structuredClone(val), exp: Date.now() + ttlMs });
+  return val;
+}
+export function invalidateStaticCache(tid, name) {
+  if (tid && name) cfgCache.delete(`st:${tid}:${name}`);
+}
 export async function getStages(tid) {
   const ck = `stages:${tid}`;
   const hit = lruGet(ck);

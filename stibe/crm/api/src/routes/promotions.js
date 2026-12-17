@@ -8,12 +8,13 @@ r.post("/campaigns", wrap(async (req, res) => { const { name, template_name, bod
   const isFuture = scheduled_at && new Date(scheduled_at).getTime() > Date.now() + 15_000;
   const c = await one("INSERT INTO whatsapp_campaigns(tenant_id,name,template_name,body,status,created_by,scheduled_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *", [req.user.tid, name || template_name, template_name, body, isFuture ? "scheduled" : "queued", req.user.uid, scheduled_at || null]);
   if (isFuture) {
-    const ct = await rows("SELECT * FROM contacts WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND whatsapp IS NOT NULL", [req.user.tid, contact_ids]);
-    for (const x of ct) {
-      await q("INSERT INTO whatsapp_campaign_recipients(campaign_id,tenant_id,contact_id,wa_number,status) VALUES($1,$2,$3,$4,'queued')", [c.id, req.user.tid, x.id, x.whatsapp]);
-    }
-    await audit(req, "broadcast.schedule", "campaign", c.id, { scheduled_at, recipients: ct.length });
-    return res.status(201).json({ ...c, scheduled: true, recipients: ct.length });
+    await q(
+      "INSERT INTO whatsapp_campaign_recipients(campaign_id,tenant_id,contact_id,wa_number,status) SELECT $1, $2, id, whatsapp, 'queued' FROM contacts WHERE tenant_id=$2 AND id=ANY($3::uuid[]) AND whatsapp IS NOT NULL",
+      [c.id, req.user.tid, contact_ids]
+    );
+    const cnt = (await one("SELECT count(*)::int n FROM whatsapp_campaign_recipients WHERE campaign_id=$1", [c.id]))?.n || 0;
+    await audit(req, "broadcast.schedule", "campaign", c.id, { scheduled_at, recipients: cnt });
+    return res.status(201).json({ ...c, scheduled: true, recipients: cnt });
   }
   const queued = await enqueueJob("wa-broadcasts", "send-campaign", { campaignId: c.id, tenantId: req.user.tid, templateName: template_name, language, contactIds: contact_ids, userId: req.user.uid });
   if (queued) return res.status(202).json({ ...c, queued: true });
@@ -25,7 +26,22 @@ r.post("/campaigns", wrap(async (req, res) => { const { name, template_name, bod
 r.get("/audience", wrap(async (req, res) => res.json(await rows(`SELECT c.*, (SELECT count(*)::int FROM whatsapp_campaign_recipients x WHERE x.contact_id=c.id) sent FROM contacts c WHERE c.tenant_id=$1 AND ($2::text IS NULL OR c.full_name ILIKE $2 OR c.whatsapp ILIKE $2 OR c.email ILIKE $2) AND (NOT $3 OR c.whatsapp IS NOT NULL) ORDER BY c.created_at DESC`, [req.user.tid, req.query.q ? `%${req.query.q}%` : null, req.query.reachable === "true"]))));
 r.post("/audience", wrap(async (req, res) => { const b = req.body; if (!b.full_name) throw bad("Full name required"); if (!b.whatsapp && !b.phone && !b.email) throw bad("At least one of WhatsApp, phone or email required");
   res.status(201).json(await one("INSERT INTO contacts(tenant_id,full_name,whatsapp,phone,email,company) VALUES($1,$2,$3,$4,$5,$6) RETURNING *", [req.user.tid, b.full_name, normPhone(b.whatsapp), normPhone(b.phone), b.email, b.company])); }));
-r.post("/audience/import", wrap(async (req, res) => { let n = 0; for (const x of req.body.rows || []) { if (!x.full_name || !(x.whatsapp || x.phone || x.email)) continue; await q("INSERT INTO contacts(tenant_id,full_name,whatsapp,phone,email) VALUES($1,$2,$3,$4,$5)", [req.user.tid, x.full_name, normPhone(x.whatsapp), normPhone(x.phone), x.email]); n++; } res.json({ imported: n }); }));
+r.post("/audience/import", wrap(async (req, res) => {
+  const valid = [];
+  for (const x of req.body.rows || []) {
+    if (!x.full_name || !(x.whatsapp || x.phone || x.email)) continue;
+    valid.push({ full_name: x.full_name, whatsapp: normPhone(x.whatsapp) || null, phone: normPhone(x.phone) || null, email: x.email || null });
+  }
+  if (valid.length) {
+    await q(
+      `INSERT INTO contacts(tenant_id,full_name,whatsapp,phone,email)
+       SELECT $1, r.full_name, r.whatsapp, r.phone, r.email
+       FROM jsonb_to_recordset($2::jsonb) AS r(full_name text, whatsapp text, phone text, email text)`,
+      [req.user.tid, JSON.stringify(valid)]
+    );
+  }
+  res.json({ imported: valid.length });
+}));
 r.get("/audience/export", wrap(async (req, res) => res.type("text/csv").send(toCsv(["full_name", "whatsapp", "phone", "email"], await rows("SELECT full_name,whatsapp,phone,email FROM contacts WHERE tenant_id=$1", [req.user.tid])))));
 r.delete("/audience/:id", wrap(async (req, res) => { await q("DELETE FROM contacts WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]); res.json({ ok: true }); }));
 export default r;

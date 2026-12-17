@@ -99,4 +99,17 @@ function Leads() {
     <Modal open={modal === "assign"} onClose={() => setModal("")} title="Assign all filtered leads"><Field label="Agent"><select className="input" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}><option value="">Select…</option>{team.data?.data?.map((u: any) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field><button className="btn btn-brand" disabled={!assignTo} onClick={() => act(async () => { const r = await api("/leads/bulk-assign", { method: "POST", body: { filter: Object.fromEntries(new URLSearchParams(query)), assigned_to: assignTo } }); setMsg(`Assigned ${r.updated} leads`); setModal(""); })}>Assign {leads.data?.total ?? 0} leads</button></Modal>
     <Modal open={modal === "route"} onClose={() => setModal("")} title="Route campaign to another workspace"><Field label="Campaign name (exact)"><input className="input" onChange={(e) => setRoute({ ...route, campaign: e.target.value })} /></Field><Field label="Target workspace admin email"><input className="input" onChange={(e) => setRoute({ ...route, email: e.target.value })} /></Field><Field label="Target admin password"><PasswordInput onChange={(e) => setRoute({ ...route, password: e.target.value })} /></Field><button className="btn btn-brand" onClick={() => act(async () => { const r = await api("/leads/route-campaign", { method: "POST", body: route }); setMsg(`Moved ${r.moved} leads`); setModal(""); })}>Route</button></Modal></>);
 }
-export default function Page() { return <Suspense><Leads /></Suspense>; }
+export default function Page() {
+  return (
+    <Suspense
+      fallback={
+        <>
+          <PageHeader title="Leads" sub="Loading leads…" />
+          <div className="bento h-80 animate-pulse p-5" />
+        </>
+      }
+    >
+      <Leads />
+    </Suspense>
+  );
+}

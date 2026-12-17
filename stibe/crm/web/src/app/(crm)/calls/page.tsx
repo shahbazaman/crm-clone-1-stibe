@@ -64,40 +64,34 @@ export default function Calls() {
         }
       />
       <ErrorBox msg={err} />
-      <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 text-xs">
-        {methods.data ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50/50 px-3 py-1 dark:border-emerald-800 dark:bg-emerald-950/30">
-              <Smartphone size={12} className="text-emerald-600" />
-              <span>Android Click-to-Call:</span>
-              <b>
-                {methods.data.push_dial?.enabled
-                  ? `${methods.data.push_dial.dialable_devices} phone(s) ready`
-                  : "Disabled"}
-              </b>
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
-              <span>R2 Storage:</span>
-              <b>{methods.data.android_sim?.r2_ready ? "Connected" : "Setup"}</b>
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
-              <PhoneCall size={12} className="text-blue-600" />
-              <span>Exotel:</span>
-              <b>{methods.data.exotel?.enabled ? "Active" : "Off"}</b>
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
-              <Headphones size={12} className="text-violet-600" />
-              <span>WebRTC:</span>
-              <b>{methods.data.webrtc?.enabled ? "Active" : "Off"}</b>
-            </span>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="h-7 w-48 animate-pulse rounded-full bg-subtle/80" />
-            <span className="h-7 w-28 animate-pulse rounded-full bg-subtle/80" />
-            <span className="h-7 w-24 animate-pulse rounded-full bg-subtle/80" />
-          </div>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50/50 px-3 py-1 dark:border-emerald-800 dark:bg-emerald-950/30">
+            <Smartphone size={12} className="text-emerald-600" />
+            <span>Android Click-to-Call:</span>
+            <b>
+              {!methods.data
+                ? "Checking…"
+                : methods.data.push_dial?.enabled
+                ? `${methods.data.push_dial.dialable_devices} phone(s) ready`
+                : "Disabled"}
+            </b>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
+            <span>R2 Storage:</span>
+            <b>{!methods.data ? "…" : methods.data.android_sim?.r2_ready ? "Connected" : "Setup"}</b>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
+            <PhoneCall size={12} className="text-blue-600" />
+            <span>Exotel:</span>
+            <b>{!methods.data ? "…" : methods.data.exotel?.enabled ? "Active" : "Off"}</b>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1">
+            <Headphones size={12} className="text-violet-600" />
+            <span>WebRTC:</span>
+            <b>{!methods.data ? "…" : methods.data.webrtc?.enabled ? "Active" : "Off"}</b>
+          </span>
+        </div>
         <div className="flex w-full items-start gap-2 sm:w-auto">
           <input
             className="input h-9 w-full sm:w-44 text-xs"
@@ -130,13 +124,13 @@ export default function Calls() {
           ) : sd.trend.length ? (
             <CallsTrendLine data={Object.values(days)} />
           ) : (
-            <p className="py-14 text-center text-sm text-muted">No calls in this period.</p>
+            <div className="flex h-64 items-center justify-center text-sm text-muted">No calls in this period.</div>
           )}
         </Card>
 
         <Card idx={2} title="Agent Performance">
           {(sd.agents || []).length ? (
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+            <div className="h-64 space-y-2 overflow-y-auto pr-1">
               {sd.agents.map((a: any) => (
                 <div key={a.name} className="flex items-center justify-between border-b border-border/60 py-2 last:border-0">
                   <div className="min-w-0">
@@ -155,7 +149,7 @@ export default function Calls() {
           ) : !s.data ? (
             <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" />
           ) : (
-            <p className="py-14 text-center text-sm text-muted">No agent call activity yet.</p>
+            <div className="flex h-64 items-center justify-center text-sm text-muted">No agent call activity yet.</div>
           )}
         </Card>
       </div>
@@ -163,7 +157,6 @@ export default function Calls() {
       <Card idx={3} title="Domestic / GCC / International">
         <Table
           cols={["Region", "Calls", "Connected", "Talk Time"]}
-          loading={!s.data}
           empty="No calls."
           rows={sd.geo.map((g: any) => [g.g, g.total, g.connected, dur(g.talk)])}
         />

@@ -18,3 +18,16 @@ The backup script [backup-db-r2.sh](file:///c:/Users/User/Downloads/stibe-crm-an
 - [migrate.js](file:///c:/Users/User/Downloads/stibe-crm-and-admin/stibe/crm/api/scripts/migrate.js) executes each numbered `NNN_*.sql` file inside an explicit `BEGIN ... COMMIT` transaction (and calls `ROLLBACK` on error) and records applied filenames in `_migrations`.
 - **Never edit an already-applied migration**. Add a new numbered SQL file instead.
 - **Rollback guidance**: Before applying destructive changes (`DROP COLUMN`, type narrowing), take a fresh backup snapshot first and write reversible additive migrations (`ADD COLUMN IF NOT EXISTS`) during rollout. If a bad migration fails mid-file, the transaction rolls back automatically; if an applied migration needs reverting after deploy, author a new forward corrective migration rather than deleting rows from `_migrations`.
+- Files marked `-- no-tx` (such as `016_perf_concurrent_indexes.sql` containing `CREATE INDEX CONCURRENTLY`) run statement-by-statement outside a transaction so production reads/writes are never blocked while building large trigram or composite indexes.
+
+## 3. Enabling `pg_stat_statements` on Neon PostgreSQL
+`pg_stat_statements` is pre-installed on Neon Postgres instances and tracks cumulative SQL execution time, call count, and mean latency without extra tooling:
+1. Connect to your Neon database (via Neon SQL Editor or `psql "$DATABASE_URL"`) and enable the extension once per database:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+   ```
+2. Verify it is active:
+   ```sql
+   SELECT count(*) FROM pg_stat_statements;
+   ```
+3. **Important Neon behaviour:** `pg_stat_statements` statistics live in the active compute's memory and reset whenever the compute scales to zero or restarts. View top slow statements live from the Admin Console (**Database → Slow Queries**), which safely queries `pg_stat_statements` read-only and explains how to enable it if missing.

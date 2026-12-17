@@ -4,7 +4,7 @@ import crypto from "crypto";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { auth, login, logout, forgot, reset, exchangeImpersonation, assertProdSecrets } from "./auth.js"; import { pool } from "./db.js"; import { getRedis, isRedisReady } from "./redis.js";
-import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.js"; import reminders from "./routes/reminders.js"; import calls from "./routes/calls.js"; import whatsapp from "./routes/whatsapp.js";
+import leads from "./routes/leads.js"; import pipeline from "./routes/pipeline.js"; import reminders from "./routes/reminders.js"; import calls from "./routes/calls.js"; import whatsapp from "./routes/whatsapp.js"; import instagram from "./routes/instagram.js";
 import promotions from "./routes/promotions.js"; import payments from "./routes/payments.js"; import trash from "./routes/trash.js"; import team from "./routes/team.js"; import settings from "./routes/settings.js";
 import reports from "./routes/reports.js"; import dashboards from "./routes/dashboards.js"; import ads from "./routes/ads.js"; import webhooks, { publicForms } from "./routes/webhooks.js"; import { search, notif, work, enc, profile } from "./routes/misc.js";
 import mobile from "./routes/mobile.js"; import devices from "./routes/devices.js"; import knowledge from "./routes/knowledge.js"; import { validatePushEnv } from "./integrations/pushService.js"; import { startInProcessScheduler } from "./scheduler.js";
@@ -57,7 +57,7 @@ const webhookLimiter = mkLimiter(60_000, Number(process.env.WEBHOOK_RATE_LIMIT |
 app.use("/api/webhooks", webhookLimiter, webhooks); app.use("/api/public", publicLimiter, publicForms); app.use("/api/mobile", webhookLimiter, mobile);
 const v = express.Router(); v.use("/auth", authLimiter); v.post("/auth/login", login); v.post("/auth/logout", logout); v.post("/auth/forgot", forgot); v.post("/auth/reset", reset); v.post("/auth/impersonate", exchangeImpersonation);
 v.use(auth);
-v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/devices", devices); v.use("/whatsapp", whatsapp); v.use("/promotions", promotions); v.use("/payments", payments);
+v.use("/leads", leads); v.use("/pipeline", pipeline); v.use("/reminders", reminders); v.use("/calls", calls); v.use("/devices", devices); v.use("/whatsapp", whatsapp); v.use("/instagram", instagram); v.use("/promotions", promotions); v.use("/payments", payments);
 v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.use("/reports", reports); v.use("/dashboards", dashboards); v.use("/ads", ads);
 v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/ai", enc); v.use("/enceladus", enc); v.use("/me", profile); v.use("/knowledge", knowledge);
 app.use("/api/v1/crm", v); app.use((_q, res) => res.status(404).json({ error: "Not found" }));

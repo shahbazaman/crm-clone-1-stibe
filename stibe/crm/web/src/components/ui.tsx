@@ -1,17 +1,53 @@
 "use client";
-import { CSSProperties, InputHTMLAttributes, ReactNode, useEffect, useState } from "react";
+import { CSSProperties, Fragment, InputHTMLAttributes, ReactNode, isValidElement, useEffect, useState } from "react";
 import { ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { playSound } from "@/lib/sound";
 
-export const PageHeader = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => (
-  <div className="animate-bento-reveal mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-    <div className="min-w-0">
-      <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">{title}</h1>
-      {sub && <p className="mt-0.5 text-xs text-muted sm:text-sm">{sub}</p>}
+function flattenActionNodes(node: ReactNode): ReactNode[] {
+  const out: ReactNode[] = [];
+  const walk = (n: ReactNode) => {
+    if (n === null || n === undefined || typeof n === "boolean") return;
+    if (Array.isArray(n)) {
+      n.forEach(walk);
+      return;
+    }
+    if (isValidElement(n) && n.type === Fragment) {
+      walk((n.props as any).children);
+      return;
+    }
+    if (isValidElement(n) && n.type === "div" && typeof (n.props as any).className === "string" && (n.props as any).className.includes("flex")) {
+      walk((n.props as any).children);
+      return;
+    }
+    out.push(n);
+  };
+  walk(node);
+  return out;
+}
+
+export const PageHeader = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => {
+  const items = actions ? flattenActionNodes(actions) : [];
+  const splitRows = items.length > 4;
+  const half = splitRows ? Math.ceil(items.length / 2) : items.length;
+  const row1 = items.slice(0, half);
+  const row2 = splitRows ? items.slice(half) : [];
+  const rowCls = (n: number) =>
+    `grid gap-2 ${n <= 1 ? "grid-cols-1" : n === 2 ? "grid-cols-2" : n === 3 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-4"} [&>*]:min-h-[36px] [&>*]:justify-center [&>*]:whitespace-nowrap [&>*]:text-center`;
+  return (
+    <div className="animate-bento-reveal mb-5 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div className="min-w-0">
+        <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">{title}</h1>
+        {sub && <p className="mt-0.5 text-xs text-muted sm:text-sm">{sub}</p>}
+      </div>
+      {items.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className={rowCls(row1.length)}>{row1}</div>
+          {row2.length > 0 && <div className={rowCls(row2.length)}>{row2}</div>}
+        </div>
+      )}
     </div>
-    <div className="flex flex-wrap items-center gap-2">{actions}</div>
-  </div>
-);
+  );
+};
 
 export const Card = ({ title, children, className = "", idx = 1 }: { title?: string; children: ReactNode; className?: string; idx?: number }) => (
   <section
@@ -223,10 +259,11 @@ export const rq = (r: string) => (r.startsWith("from=") ? r : "range=" + r);
 
 export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols: string[]; rows: ReactNode[][]; empty?: string; onRow?: (i: number) => void }) {
   return (
-    <div className="bento animate-bento-reveal overflow-x-auto">
-      <table className="w-full whitespace-nowrap">
+    <div className="bento animate-bento-reveal w-full overflow-hidden">
+      {/* Desktop / Tablet: responsive wrapped table fitting 100% of container without horizontal scroll */}
+      <table className="hidden w-full table-auto border-collapse md:table">
         <thead>
-          <tr>{cols.map((c) => <th key={c} className="th">{c}</th>)}</tr>
+          <tr>{cols.map((c, idx) => <th key={`${c}-${idx}`} className="th">{c}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
@@ -240,6 +277,25 @@ export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols
           ))}
         </tbody>
       </table>
+
+      {/* Mobile: stacked card rows so zero horizontal scroll ever occurs */}
+      <div className="divide-y divide-border md:hidden">
+        {rows.map((r, i) => (
+          <div
+            key={i}
+            onClick={() => onRow?.(i)}
+            className={`space-y-1.5 p-3 text-xs ${onRow ? "cursor-pointer active:bg-subtle" : ""}`}
+          >
+            {r.map((c, j) => (
+              <div key={j} className="flex items-start justify-between gap-3">
+                <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">{cols[j] || "Item"}</span>
+                <div className="min-w-0 text-right font-medium">{c}</div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
       {!rows.length && <Empty text={empty} />}
     </div>
   );

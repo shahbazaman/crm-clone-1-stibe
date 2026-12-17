@@ -9,6 +9,11 @@ export default function AddLead({ open, onClose, onDone }: { open: boolean; onCl
   const [err, setErr] = useState("");
   const [dups, setDups] = useState<any[]>([]);
   const team = useApi<any>(open ? "/team" : null);
+  const catDefs = useApi<any[]>(open ? "/settings/lead-categories" : null);
+  const categories = Array.from(new Set((catDefs.data || []).map((d) => d.category).filter(Boolean)));
+  const subCategories = Array.from(
+    new Set((catDefs.data || []).filter((d) => !f.category || d.category === f.category).map((d) => d.sub_category).filter(Boolean))
+  );
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
 
   useEffect(() => {
@@ -57,6 +62,17 @@ export default function AddLead({ open, onClose, onDone }: { open: boolean; onCl
         </Field>
         <Field label="Class">
           <input className="input" placeholder="e.g. 10th / Plus Two" value={f.class_grade || ""} onChange={set("class_grade")} />
+        </Field>
+        <Field label="Department / Category">
+          <input list="lead-cat-list" className="input" placeholder="e.g. Global Visa" value={f.category || ""} onChange={set("category")} />
+          <datalist id="lead-cat-list">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+        </Field>
+        <Field label="Sub-category">
+          <input list="lead-subcat-list" className="input" placeholder="e.g. Tourist Visa" value={f.sub_category || ""} onChange={set("sub_category")} />
+          <datalist id="lead-subcat-list">{subCategories.map((s) => <option key={s} value={s} />)}</datalist>
+        </Field>
+        <Field label="Campaign">
+          <input className="input" placeholder="e.g. Europe Summer 2026" value={f.campaign || ""} onChange={set("campaign")} />
         </Field>
         <Field label="Priority">
           <select className="input" value={f.priority} onChange={set("priority")}>

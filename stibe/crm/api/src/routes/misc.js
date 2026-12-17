@@ -22,7 +22,11 @@ search.get("/", wrap(async (req, res) => {
 }));
 notif.get("/", wrap(async (req, res) => res.json(await rows("SELECT * FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY created_at DESC LIMIT 30", [req.user.tid, req.user.uid]))));
 notif.post("/read", wrap(async (req, res) => { await q("UPDATE notifications SET read_at=now() WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) AND read_at IS NULL", [req.user.tid, req.user.uid]); res.json({ ok: true }); }));
-profile.get("/", wrap(async (req, res) => { const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]); res.json(u); }));
+profile.get("/", wrap(async (req, res) => {
+  const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]);
+  const channels = await getSetting(req.user.tid, "channels", { show_instagram: true });
+  res.json({ ...u, show_instagram: channels?.show_instagram !== false, channels: { show_instagram: channels?.show_instagram !== false } });
+}));
 profile.patch("/", wrap(async (req, res) => { await q("UPDATE users SET phone=COALESCE($1,phone), full_name=COALESCE($2,full_name) WHERE id=$3", [req.body.phone, req.body.name, req.user.uid]); res.json({ ok: true }); }));
 profile.post("/password", wrap(async (req, res) => {
   const bcrypt = (await import("bcryptjs")).default;

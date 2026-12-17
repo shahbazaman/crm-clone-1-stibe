@@ -14,7 +14,7 @@ import {
   Legend,
 } from "recharts";
 
-const COLORS = ["#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#7B392D", "#06b6d4", "#ec4899"];
+const COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316", "#6366f1"];
 
 export function ForecastPipelinePie({ data }: { data: any[] }) {
   return (
@@ -42,7 +42,11 @@ export function ForecastRevenueBar({ data }: { data: any[] }) {
           <XAxis dataKey="label" tick={{ fontSize: 10 }} />
           <YAxis tick={{ fontSize: 10 }} />
           <Tooltip />
-          <Bar dataKey="weighted_revenue" name="Weighted ₹" fill="#7B392D" radius={[8, 8, 0, 0]} />
+          <Bar dataKey="weighted_revenue" name="Weighted ₹" radius={[8, 8, 0, 0]}>
+            {data.map((s: any, i: number) => (
+              <Cell key={s.slug || i} fill={s.color || COLORS[i % COLORS.length]} />
+            ))}
+          </Bar>
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -75,8 +79,8 @@ export function ForecastAdmissionsBar({ data }: { data: any[] }) {
           <YAxis tick={{ fontSize: 11 }} />
           <Tooltip />
           <Legend />
-          <Bar dataKey="revenue" name="Revenue (₹)" fill="#7B392D" radius={[8, 8, 0, 0]} />
-          <Bar dataKey="admissions" name="Admissions" fill="#0a0a0b" radius={[8, 8, 0, 0]} />
+          <Bar dataKey="revenue" name="Revenue (₹)" fill="#3b82f6" radius={[8, 8, 0, 0]} />
+          <Bar dataKey="admissions" name="Admissions" fill="#10b981" radius={[8, 8, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -145,9 +149,9 @@ export function SalesVolumeTrendLine({ data }: { data: any[] }) {
           <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
           <Tooltip />
           <Legend />
-          <Line dataKey="leads" stroke="#0a0a0b" strokeWidth={2} dot={false} />
-          <Line dataKey="chats" stroke="#52525b" strokeWidth={2} dot={false} />
-          <Line dataKey="calls" stroke="#a1a1aa" strokeWidth={2} dot={false} />
+          <Line dataKey="leads" name="Leads" stroke="#3b82f6" strokeWidth={2.5} dot={false} />
+          <Line dataKey="chats" name="Chats" stroke="#10b981" strokeWidth={2.5} dot={false} />
+          <Line dataKey="calls" name="Calls" stroke="#f59e0b" strokeWidth={2.5} dot={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -163,8 +167,8 @@ export function SalesOutcomeTrendBar({ data }: { data: any[] }) {
           <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
           <Tooltip />
           <Legend />
-          <Bar dataKey="conversions" name="Conversions" fill="#7B392D" radius={[6, 6, 0, 0]} />
-          <Bar dataKey="revenue" name="Revenue" fill="#3f3f46" radius={[6, 6, 0, 0]} />
+          <Bar dataKey="conversions" name="Conversions" fill="#10b981" radius={[6, 6, 0, 0]} />
+          <Bar dataKey="revenue" name="Revenue" fill="#8b5cf6" radius={[6, 6, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -179,7 +183,12 @@ export function SalesCallOutcomesBar({ data }: { data: any[] }) {
           <XAxis dataKey="outcome" tick={{ fontSize: 10 }} />
           <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
           <Tooltip />
-          <Bar dataKey="n" fill="#7B392D" radius={[6, 6, 0, 0]} />
+          <Bar dataKey="n" name="Calls" radius={[6, 6, 0, 0]}>
+            {data.map((entry: any, i: number) => {
+              const map: Record<string, string> = { connected: "#10b981", answered: "#10b981", no_answer: "#f59e0b", "no answer": "#f59e0b", busy: "#f97316", failed: "#ef4444", missed: "#ef4444" };
+              return <Cell key={entry.outcome || i} fill={map[String(entry.outcome || "").toLowerCase()] || COLORS[i % COLORS.length]} />;
+            })}
+          </Bar>
         </BarChart>
       </ResponsiveContainer>
     </div>

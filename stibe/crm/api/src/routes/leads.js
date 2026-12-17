@@ -6,13 +6,70 @@ const r = Router();
 const SORT = { created_desc: "l.created_at DESC", created_asc: "l.created_at ASC", name_asc: "l.name ASC", name_desc: "l.name DESC", stage_asc: "s.position ASC", stage_desc: "s.position DESC",
   age_oldest: "l.created_at ASC", age_newest: "l.created_at DESC", activity_recent: "l.last_activity_at DESC NULLS LAST", activity_oldest: "l.last_activity_at ASC NULLS FIRST",
   priority_urgent: "array_position(ARRAY['urgent','high','medium','low'],l.priority)", priority_low: "array_position(ARRAY['low','medium','high','urgent'],l.priority)" };
+const FILTER_COLS = {
+  name: { col: "l.name", type: "text" },
+  phone: { col: "l.phone", type: "text" },
+  email: { col: "l.email", type: "text" },
+  company: { col: "l.company", type: "text" },
+  stage: { col: "l.stage", type: "text" },
+  priority: { col: "l.priority", type: "text" },
+  source: { col: "l.source", type: "text" },
+  campaign: { col: "l.campaign", type: "text" },
+  ad_set: { col: "l.ad_set", type: "text" },
+  ad_name: { col: "l.ad_name", type: "text" },
+  category: { col: "l.category", type: "text" },
+  sub_category: { col: "l.sub_category", type: "text" },
+  assigned_to: { col: "l.assigned_to::text", type: "text" },
+  assignee_name: { col: "COALESCE(u.full_name,'')", type: "text" },
+  city: { col: "l.city", type: "text" },
+  state: { col: "l.state", type: "text" },
+  region: { col: "l.region", type: "text" },
+  board: { col: "l.board", type: "text" },
+  class_grade: { col: "l.class_grade", type: "text" },
+  score: { col: "l.score", type: "num" },
+  created_at: { col: "l.created_at::date", type: "date" },
+  last_activity_at: { col: "l.last_activity_at::date", type: "date" },
+};
+
 function where(req, extra = []) {
   const p = [req.user.tid], w = ["l.tenant_id=$1", "l.deleted_at IS NULL", ...extra]; const f = req.query; const add = (sql, v) => { p.push(v); w.push(sql.replaceAll("?", "$" + p.length)); };
-  if (f.q) add("(l.name ILIKE ? OR l.phone ILIKE ? OR l.email ILIKE ? OR l.company ILIKE ?)", `%${f.q}%`);
+  if (f.q) add("(l.name ILIKE ? OR l.phone ILIKE ? OR l.email ILIKE ? OR l.company ILIKE ? OR COALESCE(l.campaign,'') ILIKE ? OR COALESCE(l.category,'') ILIKE ? OR COALESCE(l.sub_category,'') ILIKE ?)", `%${f.q}%`);
   if (f.source === "inbound_call") w.push("l.source IN ('inbound_call','inbound')"); else if (f.source && f.source !== "all") add("l.source=?", f.source);
   if (f.tab === "routed") w.push("l.routed_from IS NOT NULL"); if (f.stage) add("l.stage=?", f.stage); if (f.priority) add("l.priority=?", f.priority);
   if (f.assigned === "unassigned") w.push("l.assigned_to IS NULL"); else if (f.assigned) add("l.assigned_to=?", f.assigned);
   if (f.campaign) add("l.campaign=?", f.campaign); if (f.ad_set) add("l.ad_set=?", f.ad_set); if (f.region) add("l.region=?", f.region);
+  if (f.category === "__uncategorized__") w.push("(l.category IS NULL OR l.category='')");
+  else if (f.category) add("l.category=?", f.category);
+  if (f.sub_category === "__general__") w.push("(l.sub_category IS NULL OR l.sub_category='')");
+  else if (f.sub_category) add("l.sub_category=?", f.sub_category);
+  if (f.filters) {
+    let arr = [];
+    try { arr = typeof f.filters === "string" ? JSON.parse(f.filters) : Array.isArray(f.filters) ? f.filters : []; } catch {}
+    for (const flt of Array.isArray(arr) ? arr.slice(0, 12) : []) {
+      const def = FILTER_COLS[flt?.field];
+      if (!def) continue;
+      const op = String(flt.op || "contains");
+      const val = flt.value;
+      if (op === "empty") {
+        w.push(def.type === "text" ? `(${def.col} IS NULL OR ${def.col}='')` : `${def.col} IS NULL`);
+        continue;
+      }
+      if (op === "not_empty") {
+        w.push(def.type === "text" ? `(${def.col} IS NOT NULL AND ${def.col}<>'')` : `${def.col} IS NOT NULL`);
+        continue;
+      }
+      if (val === undefined || val === null || String(val).trim() === "") continue;
+      const rawVal = def.type === "num" ? Number(val) : String(val).trim();
+      if (def.type === "num" && Number.isNaN(rawVal)) continue;
+      if (op === "eq") add(def.type === "text" ? `lower(COALESCE(${def.col},''))=lower(?)` : `${def.col}=?`, rawVal);
+      else if (op === "neq") add(def.type === "text" ? `lower(COALESCE(${def.col},''))<>lower(?)` : `${def.col}<>?`, rawVal);
+      else if (op === "contains" && def.type === "text") add(`COALESCE(${def.col},'') ILIKE ?`, `%${rawVal}%`);
+      else if (op === "not_contains" && def.type === "text") add(`COALESCE(${def.col},'') NOT ILIKE ?`, `%${rawVal}%`);
+      else if (op === "starts" && def.type === "text") add(`COALESCE(${def.col},'') ILIKE ?`, `${rawVal}%`);
+      else if (op === "gt" && def.type !== "text") add(`${def.col}>?`, rawVal);
+      else if (op === "lt" && def.type !== "text") add(`${def.col}<?`, rawVal);
+    }
+  }
   if (f.from) add("l.created_at>=?", f.from); if (f.to) add("l.created_at<?::date+1", f.to);
   if (!isManager(req.user)) add("l.assigned_to=?", req.user.uid); // agents see only their own leads
   return [w.join(" AND "), p];
@@ -24,7 +81,8 @@ r.get("/", wrap(async (req, res) => {
   const offIdx = p.length + 2;
   const data = await rows(
     `SELECT l.id, l.tenant_id, l.name, l.phone, l.email, l.company, l.source, l.stage, l.priority,
-            l.assigned_to, l.campaign, l.ad_set, l.city, l.state, l.board, l.class_grade, l.tags,
+            l.assigned_to, l.campaign, l.ad_set, l.ad_name, l.category, l.sub_category,
+            l.city, l.state, l.board, l.class_grade, l.tags,
             l.score, l.routed_from, l.converted_at, l.last_activity_at, l.created_at, l.updated_at,
             u.full_name assignee_name, s.label stage_label, s.color stage_color
      FROM leads l
@@ -35,15 +93,62 @@ r.get("/", wrap(async (req, res) => {
      LIMIT $${limIdx} OFFSET $${offIdx}`,
     [...p, limit, offset]
   );
-  const total = (await one(`SELECT count(*)::int n FROM leads l WHERE ${w}`, p)).n;
+  const total = (await one(`SELECT count(*)::int n FROM leads l LEFT JOIN users u ON u.id=l.assigned_to WHERE ${w}`, p)).n;
   res.json({ data, total });
+}));
+r.get("/categories", wrap(async (req, res) => {
+  const [w, p] = where({ ...req, query: req.query?.source ? { source: req.query.source } : {} });
+  const leadCounts = await rows(
+    `SELECT COALESCE(NULLIF(TRIM(l.category),''), '__uncategorized__') AS category,
+            COALESCE(NULLIF(TRIM(l.sub_category),''), '__general__') AS sub_category,
+            count(*)::int AS leads
+     FROM leads l
+     WHERE ${w}
+     GROUP BY 1, 2`,
+    p
+  );
+  const defs = await rows("SELECT category, sub_category, description, color FROM lead_category_definitions WHERE tenant_id=$1 ORDER BY category, sub_category NULLS FIRST", [req.user.tid]);
+  const map = new Map();
+  let uncategorizedLeads = 0;
+  for (const d of defs) {
+    const key = d.category.trim();
+    if (!map.has(key)) map.set(key, { category: key, color: d.color || "#6366f1", description: d.description || "", total_leads: 0, sub_map: new Map() });
+    if (d.sub_category?.trim()) {
+      const sub = d.sub_category.trim();
+      if (!map.get(key).sub_map.has(sub)) map.get(key).sub_map.set(sub, { sub_category: sub, leads: 0, description: d.description || "" });
+    }
+  }
+  for (const row of leadCounts) {
+    if (row.category === "__uncategorized__") {
+      uncategorizedLeads += row.leads;
+      continue;
+    }
+    if (!map.has(row.category)) {
+      map.set(row.category, { category: row.category, color: "#6366f1", description: "", total_leads: 0, sub_map: new Map() });
+    }
+    const entry = map.get(row.category);
+    entry.total_leads += row.leads;
+    const subKey = row.sub_category;
+    const prev = entry.sub_map.get(subKey) || { sub_category: subKey, leads: 0 };
+    entry.sub_map.set(subKey, { ...prev, leads: prev.leads + row.leads });
+  }
+  const categories = [...map.values()]
+    .map((c) => ({
+      category: c.category,
+      color: c.color,
+      description: c.description,
+      total_leads: c.total_leads,
+      sub_categories: [...c.sub_map.values()].sort((a, b) => b.leads - a.leads),
+    }))
+    .sort((a, b) => b.total_leads - a.total_leads || a.category.localeCompare(b.category));
+  res.json({ categories, uncategorized_leads: uncategorizedLeads });
 }));
 r.get("/counts", wrap(async (req, res) => {
   const [w, p] = where({ ...req, query: {} }); const by = await rows(`SELECT l.source, count(*)::int n FROM leads l WHERE ${w} GROUP BY l.source`, p);
   res.json({ total: by.reduce((a, b) => a + b.n, 0), bySource: Object.fromEntries(by.map((b) => [b.source, b.n])), routed: (await one(`SELECT count(*)::int n FROM leads l WHERE ${w} AND l.routed_from IS NOT NULL`, p)).n });
 }));
-r.get("/export", wrap(async (req, res) => { const [w, p] = where(req); const d = await rows(`SELECT l.name,l.phone,l.email,l.source,l.stage,l.campaign,l.ad_set,l.priority,l.created_at FROM leads l WHERE ${w} ORDER BY l.created_at DESC`, p);
-  res.type("text/csv").send(toCsv(["name", "phone", "email", "source", "stage", "campaign", "ad_set", "priority", "created_at"], d)); }));
+r.get("/export", wrap(async (req, res) => { const [w, p] = where(req); const d = await rows(`SELECT l.name,l.phone,l.email,l.source,l.stage,l.category,l.sub_category,l.campaign,l.ad_set,l.priority,l.created_at FROM leads l LEFT JOIN users u ON u.id=l.assigned_to WHERE ${w} ORDER BY l.created_at DESC`, p);
+  res.type("text/csv").send(toCsv(["name", "phone", "email", "source", "stage", "category", "sub_category", "campaign", "ad_set", "priority", "created_at"], d)); }));
 r.get("/check-duplicate", wrap(async (req, res) => {
   const clean = normPhone(req.query.phone || "");
   const tail = clean.replace(/\D/g, "").slice(-10);
@@ -71,7 +176,7 @@ r.post("/duplicates/merge", wrap(async (req, res) => {
   if (!primaryLead) throw bad("Primary lead not found", 404);
   const mergeIds = duplicates.filter((d) => d && d !== primary);
   for (const d of mergeIds) {
-    for (const t of ["activities", "notes", "reminders", "exotel_call_logs", "whatsapp_messages"]) {
+    for (const t of ["activities", "notes", "reminders", "exotel_call_logs", "whatsapp_messages", "instagram_messages"]) {
       await q(`UPDATE ${t} SET lead_id=$1 WHERE lead_id=$2 AND tenant_id=$3`, [primary, d, req.user.tid]);
     }
     await q("UPDATE leads SET deleted_at=now(), deleted_by=$2 WHERE id=$1 AND tenant_id=$3", [d, req.user.uid, req.user.tid]);
@@ -81,9 +186,9 @@ r.post("/duplicates/merge", wrap(async (req, res) => {
 }));
 r.post("/", wrap(async (req, res) => {
   const b = req.body; if (!b.name && !b.phone) throw bad("Name or phone is required"); const phone = normPhone(b.phone);
-  const l = await one(`INSERT INTO leads(tenant_id,name,phone,email,company,source,stage,assigned_to,priority,campaign,ad_set,region,state,city,board,class_grade,qualification,parent_name,custom_fields,created_by,last_activity_at)
-    VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT slug FROM pipeline_stages WHERE tenant_id=$1 ORDER BY is_default DESC, position LIMIT 1),'new_inquiry'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now()) RETURNING *`,
-    [req.user.tid, b.name, phone, b.email, b.company, b.source || "manual", b.stage, b.assigned_to || (isManager(req.user) ? null : req.user.uid), b.priority || "medium", b.campaign, b.ad_set, b.region, b.state, b.city, b.board, b.class_grade, b.qualification, b.parent_name, b.custom_fields || {}, req.user.uid]);
+  const l = await one(`INSERT INTO leads(tenant_id,name,phone,email,company,source,stage,assigned_to,priority,campaign,ad_set,category,sub_category,region,state,city,board,class_grade,qualification,parent_name,custom_fields,created_by,last_activity_at)
+    VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT slug FROM pipeline_stages WHERE tenant_id=$1 ORDER BY is_default DESC, position LIMIT 1),'new_inquiry'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,now()) RETURNING *`,
+    [req.user.tid, b.name, phone, b.email, b.company, b.source || "manual", b.stage, b.assigned_to || (isManager(req.user) ? null : req.user.uid), b.priority || "medium", b.campaign, b.ad_set, b.category || null, b.sub_category || null, b.region, b.state, b.city, b.board, b.class_grade, b.qualification, b.parent_name, b.custom_fields || {}, req.user.uid]);
   await logActivity(req.user.tid, l.id, req.user.uid, "lead_created", "Lead created", null, { source: l.source });
   if (!l.assigned_to) await routeLeadToCounselor(req.user.tid, l).catch(() => {});
   const score = await recomputeLeadScore(req.user.tid, l.id);
@@ -93,7 +198,7 @@ r.post("/", wrap(async (req, res) => {
 r.post("/import", wrap(async (req, res) => { // body: { rows:[{name,phone,email,...}], source }
   let ok = 0, skipped = 0; for (const x of req.body.rows || []) { const phone = normPhone(x.phone); if (!x.name && !phone) { skipped++; continue; }
     const ex = phone && await one("SELECT id FROM leads WHERE tenant_id=$1 AND phone=$2 AND deleted_at IS NULL", [req.user.tid, phone]); if (ex) { skipped++; continue; }
-    await q("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,city,state,board,class_grade,created_by,last_activity_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())", [req.user.tid, x.name, phone, x.email, req.body.source || "csv", x.campaign, x.city, x.state, x.board, x.class_grade, req.user.uid]); ok++; }
+    await q("INSERT INTO leads(tenant_id,name,phone,email,source,campaign,category,sub_category,city,state,board,class_grade,created_by,last_activity_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())", [req.user.tid, x.name, phone, x.email, req.body.source || "csv", x.campaign, x.category || null, x.sub_category || null, x.city, x.state, x.board, x.class_grade, req.user.uid]); ok++; }
   await audit(req, "lead.import", "lead", null, { imported: ok, skipped }); res.json({ imported: ok, skipped });
 }));
 r.post("/bulk-assign", wrap(async (req, res) => { const { ids, filter, assigned_to } = req.body; if (!assigned_to) throw bad("assigned_to required");
@@ -127,7 +232,7 @@ r.get("/:id", wrap(async (req, res) => {
 }));
 r.patch("/:id", wrap(async (req, res) => {
   const cur = await one("SELECT * FROM leads WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL", [req.params.id, req.user.tid]); if (!cur) throw bad("Not found", 404);
-  const allowed = ["name", "phone", "email", "company", "stage", "assigned_to", "priority", "campaign", "ad_set", "region", "state", "city", "board", "class_grade", "qualification", "parent_name", "tags", "custom_fields"];
+  const allowed = ["name", "phone", "email", "company", "stage", "assigned_to", "priority", "campaign", "ad_set", "category", "sub_category", "region", "state", "city", "board", "class_grade", "qualification", "parent_name", "tags", "custom_fields"];
   const sets = [], p = [], changed = {}; for (const k of allowed) if (k in req.body && JSON.stringify(req.body[k]) !== JSON.stringify(cur[k])) { p.push(req.body[k]); sets.push(`${k}=$${p.length}`); changed[k] = { from: cur[k], to: req.body[k] }; }
   if (!sets.length) return res.json(cur);
   p.push(req.params.id); const l = await one(`UPDATE leads SET ${sets.join(",")}, updated_at=now(), last_activity_at=now() WHERE id=$${p.length} RETURNING *`, p);

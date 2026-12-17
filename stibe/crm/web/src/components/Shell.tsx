@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
-  House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare,
+  House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare, Instagram,
   Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2,
   Search, Crown, Coffee, RefreshCw, Settings, Moon, Sun, Bell, LogOut,
   Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX
@@ -21,6 +21,7 @@ const NAV = [
   ["/sales-dashboard", "Sales", TrendingUp, ["admin", "sub_admin", "manager"], null],
   ["/leads", "Leads", Users, null, "leads"],
   ["/messages", "Messages", MessageSquare, null, "whatsapp"],
+  ["/instagram", "Instagram", Instagram, null, "instagram"],
   ["/pipeline", "Pipeline", Kanban, null, "pipeline"],
   ["/calendar", "Calendar", CalendarDays, null, "calendar"],
   ["/reminders", "Tasks", SquareCheckBig, null, "reminders"],
@@ -60,6 +61,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
   const me = useApi<any>(ready ? "/me" : null);
   const unread = useApi<any>(ready ? "/whatsapp/unread" : null);
+  const igUnread = useApi<any>(ready && me.data?.show_instagram !== false ? "/instagram/unread" : null);
   const rem = useApi<any>(ready ? "/reminders/summary" : null);
   const notifs = useApi<any[]>(ready && menu === "notif" ? "/notifications" : null);
 
@@ -68,6 +70,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     setDark(localStorage.getItem("theme") === "dark");
     setCollapsed(localStorage.getItem("stibe_sidebar_collapsed") === "1");
     setSound(isSoundOn());
+    const onCh = () => me.reload();
+    window.addEventListener("naume:channels-changed", onCh);
+    return () => window.removeEventListener("naume:channels-changed", onCh);
   }, []);
 
   useEffect(() => {
@@ -302,6 +307,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               {rem.data.pending > 99 ? "99+" : rem.data.pending}
             </span>
           )}
+          {isCollapsed && h === "/instagram" && igUnread.data?.messages > 0 && (
+            <span className="absolute -right-1.5 -top-1 rounded-full bg-pink-600 px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white shadow-xs">
+              {igUnread.data.messages > 99 ? "99+" : igUnread.data.messages}
+            </span>
+          )}
         </span>
         {!isCollapsed && (
           <span className="flex min-w-0 flex-1 items-center justify-between">
@@ -309,6 +319,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {h === "/reminders" && rem.data?.pending > 0 && (
               <span className="ml-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                 {rem.data.pending > 99 ? "99+" : rem.data.pending}
+              </span>
+            )}
+            {h === "/instagram" && igUnread.data?.messages > 0 && (
+              <span className="ml-2 rounded-full bg-pink-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                {igUnread.data.messages > 99 ? "99+" : igUnread.data.messages}
               </span>
             )}
           </span>
@@ -366,7 +381,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <nav aria-label="Workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
             {NAV.filter(([, , , roles, feat]) => {
               if (roles && u?.role && !(roles as readonly string[]).includes(u.role)) return false;
-              if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) return false;
+              if (feat === "instagram" && u?.show_instagram === false) return false;
+              if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) {
+                if (feat !== "instagram" || u?.show_instagram !== true) return false;
+              }
               return true;
             }).map(([h, l, I]) => renderNavLink(h, l, I, collapsed))}
           </nav>
@@ -410,7 +428,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <nav aria-label="Mobile workspace navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-1">
               {NAV.filter(([, , , roles, feat]) => {
                 if (roles && u?.role && !(roles as readonly string[]).includes(u.role)) return false;
-                if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) return false;
+                if (feat === "instagram" && u?.show_instagram === false) return false;
+                if (feat && Array.isArray(u?.features) && u.features.length > 0 && !u.features.includes(feat)) {
+                  if (feat !== "instagram" || u?.show_instagram !== true) return false;
+                }
                 return true;
               }).map(([h, l, I]) => renderNavLink(h, l, I, false))}
               {renderNavLink("/trash", "Trash", Trash2, false)}

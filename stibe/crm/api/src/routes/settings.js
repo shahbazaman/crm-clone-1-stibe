@@ -115,4 +115,78 @@ r.put("/retention", adm, wrap(async (req, res) => {
   await audit(req, "settings.retention", "retention", req.user.tid);
   res.json(next);
 }));
+
+r.get("/lead-categories", wrap(async (req, res) => {
+  res.json(await rows("SELECT * FROM lead_category_definitions WHERE tenant_id=$1 ORDER BY category ASC, sub_category ASC NULLS FIRST", [req.user.tid]));
+}));
+r.post("/lead-categories", adm, wrap(async (req, res) => {
+  const category = String(req.body?.category || "").trim();
+  const sub = req.body?.sub_category ? String(req.body.sub_category).trim() : null;
+  const color = req.body?.color ? String(req.body.color).trim() : "#6366f1";
+  const desc = req.body?.description ? String(req.body.description).trim() : null;
+  if (!category) throw bad("category required");
+  const existing = await one(
+    "SELECT * FROM lead_category_definitions WHERE tenant_id=$1 AND lower(category)=lower($2) AND COALESCE(lower(sub_category),'')=COALESCE(lower($3),'')",
+    [req.user.tid, category, sub]
+  );
+  if (existing) {
+    const upd = await one("UPDATE lead_category_definitions SET color=$1, description=$2 WHERE id=$3 RETURNING *", [color, desc, existing.id]);
+    return res.json(upd);
+  }
+  const row = await one(
+    "INSERT INTO lead_category_definitions(tenant_id,category,sub_category,description,color) VALUES($1,$2,$3,$4,$5) RETURNING *",
+    [req.user.tid, category, sub, desc, color]
+  );
+  res.status(201).json(row);
+}));
+r.delete("/lead-categories/:id", adm, wrap(async (req, res) => {
+  await q("DELETE FROM lead_category_definitions WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]);
+  res.json({ ok: true });
+}));
+
+r.get("/channels", wrap(async (req, res) => {
+  const channels = await getSetting(req.user.tid, "channels", { show_instagram: true });
+  res.json({ show_instagram: channels?.show_instagram !== false });
+}));
+r.put("/channels", adm, wrap(async (req, res) => {
+  const next = { show_instagram: req.body?.show_instagram !== false };
+  await setSetting(req.user.tid, "channels", next);
+  const hasFeatureRows = await one("SELECT 1 FROM tenant_features WHERE tenant_id=$1 LIMIT 1", [req.user.tid]);
+  if (hasFeatureRows) {
+    await q(
+      "INSERT INTO tenant_features(tenant_id,feature_key,enabled) VALUES($1,'instagram',$2) ON CONFLICT (tenant_id,feature_key) DO UPDATE SET enabled=$2",
+      [req.user.tid, next.show_instagram]
+    );
+  }
+  await audit(req, "settings.channels", "channels", req.user.tid, ["show_instagram"]);
+  res.json(next);
+}));
+
+r.get("/instagram", wrap(async (req, res) => {
+  res.json({
+    connections: await rows(
+      "SELECT id,ig_account_id,ig_username,page_id,verify_token,status,created_at FROM instagram_connections WHERE tenant_id=$1 ORDER BY created_at DESC",
+      [req.user.tid]
+    ),
+  });
+}));
+r.post("/instagram/connect", adm, wrap(async (req, res) => {
+  const { ig_account_id, ig_username = "", page_id = "", access_token } = req.body || {};
+  if (!ig_account_id || !access_token) throw bad("ig_account_id and access_token are required");
+  const verify = crypto.randomBytes(8).toString("hex");
+  const row = await one(
+    `INSERT INTO instagram_connections(tenant_id,ig_account_id,ig_username,page_id,access_token_enc,verify_token,status)
+     VALUES($1,$2,$3,$4,$5,$6,'connected')
+     ON CONFLICT (tenant_id, ig_account_id) DO UPDATE
+       SET ig_username=EXCLUDED.ig_username, page_id=EXCLUDED.page_id, access_token_enc=EXCLUDED.access_token_enc, status='connected', updated_at=now()
+     RETURNING id,ig_account_id,ig_username,page_id,verify_token,status`,
+    [req.user.tid, String(ig_account_id).trim(), ig_username.trim() || null, page_id.trim() || null, encrypt({ token: access_token.trim() }), verify]
+  );
+  res.status(201).json(row);
+}));
+r.delete("/instagram/:id", adm, wrap(async (req, res) => {
+  await q("DELETE FROM instagram_connections WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]);
+  res.json({ ok: true });
+}));
+
 export default r;

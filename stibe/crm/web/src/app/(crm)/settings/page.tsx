@@ -17,9 +17,9 @@ const UsageRetentionPanel = dynamic(() => import("@/components/SettingsExtras").
 
 const GROUPS: Record<string, string[]> = {
   Workspace: ["General", "Work activity", "Automations", "AI Usage & Retention"],
-  "Leads & Pipeline": ["Pipeline Stages", "Lead Routing", "Lead Columns", "Lead Sources", "Tags"],
+  "Leads & Pipeline": ["Pipeline Stages", "Lead Categories", "Lead Routing", "Lead Columns", "Lead Sources", "Tags"],
   Marketing: ["Campaign Categories", "Region Rules"],
-  WhatsApp: ["WhatsApp Connections", "WhatsApp Flows", "Auto-Reply & AI"],
+  "Messaging & Channels": ["WhatsApp Connections", "WhatsApp Flows", "Instagram DM", "Auto-Reply & AI"],
   Integrations: ["Knowledge Base (RAG)", "Facebook / Meta", "Meta CAPI", "Exotel", "Browser WebRTC", "Android Call Sync", "AI keys", "Web Forms", "Google Sheets", "Google Calendar"],
   "Team & Access": ["Team Members"],
   System: ["Activity Log"],
@@ -27,9 +27,11 @@ const GROUPS: Record<string, string[]> = {
 
 const STAGE_SUBTITLES: Record<string, string> = {
   "Pipeline Stages": "Kanban columns & stage groups",
+  "Lead Categories": "Department categories & sub-categories for organizing leads",
   "Lead Routing": "Round-robin & campaign assignment rules",
   "Knowledge Base (RAG)": "Upload FAQs, brochures & pricing for Naume Bot + WhatsApp AI",
   "WhatsApp Flows": "Keyword & multi-step interactive customer drip flows",
+  "Instagram DM": "Instagram Direct Messaging inbox & sidebar visibility toggle",
   Automations: "Inactive lead nudges & automatic call Whisper transcription",
   "AI Usage & Retention": "Daily AI/STT quota meter & opt-in call recording retention",
   "Facebook / Meta": "Lead sync & ad accounts",
@@ -538,12 +540,201 @@ function WA() {
   );
 }
 
+function InstagramSettings() {
+  const { data, reload } = useApi<any>("/settings/instagram");
+  const channels = useApi<any>("/settings/channels");
+  const [f, setF] = useState<any>({ ig_account_id: "", ig_username: "", page_id: "", access_token: "" });
+  const [showIg, setShowIg] = useState(true);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (channels.data) setShowIg(channels.data.show_instagram !== false);
+  }, [channels.data]);
+
+  const toggleShow = async (nextVal: boolean) => {
+    setShowIg(nextVal);
+    try {
+      await api("/settings/channels", { method: "PUT", body: { show_instagram: nextVal } });
+      window.dispatchEvent(new Event("naume:channels-changed"));
+      playSound("save");
+      setMsg(nextVal ? "Instagram DM is now visible in the sidebar and Inbox." : "Instagram DM is now hidden from navigation.");
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  return (
+    <div className="space-y-5 text-sm">
+      <div className="rounded-xl border border-border bg-subtle/40 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="font-semibold text-foreground">Show Instagram DM Messaging</h4>
+            <p className="mt-0.5 text-xs text-muted">
+              Hide the Instagram DM link and Inbox tab if your workspace does not handle Instagram leads.
+            </p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
+            <input
+              type="checkbox"
+              checked={showIg}
+              onChange={(e) => toggleShow(e.target.checked)}
+              className="h-4 w-4 accent-brand"
+            />
+            {showIg ? "Visible" : "Hidden"}
+          </label>
+        </div>
+      </div>
+
+      {err && <ErrorBox msg={err} />}
+      {msg && <p className="text-sm text-emerald-700 dark:text-emerald-400">{msg}</p>}
+
+      <div>
+        <h4 className="mb-2 font-semibold">Connected Instagram Accounts</h4>
+        {data?.connections?.length ? (
+          <div className="mb-4 space-y-2">
+            {data.connections.map((c: any) => (
+              <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-xs">
+                <div>
+                  <b>{c.ig_username ? `@${c.ig_username}` : c.ig_account_id}</b>
+                  <span className="ml-2 font-mono text-muted">ID: {c.ig_account_id}</span>
+                  {c.verify_token && <span className="ml-2 font-mono text-muted">Verify token: {c.verify_token}</span>}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="chip">{c.status}</span>
+                  <button
+                    type="button"
+                    className="text-red-600 hover:underline"
+                    onClick={async () => {
+                      await api("/settings/instagram/" + c.id, { method: "DELETE" });
+                      reload();
+                    }}
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mb-4 text-xs text-muted">No Instagram Business account connected yet.</p>
+        )}
+
+        <h4 className="mb-2 font-semibold">Connect Instagram Business Account</h4>
+        <p className="mb-3 text-xs text-muted">
+          Webhook URL: <code className="rounded bg-subtle px-1.5 py-0.5 font-mono">&lt;API&gt;/api/webhooks/instagram</code>
+        </p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Instagram Account ID *">
+            <input className="input" placeholder="e.g. 17841400..." value={f.ig_account_id} onChange={(e) => setF({ ...f, ig_account_id: e.target.value })} />
+          </Field>
+          <Field label="Instagram Username (optional)">
+            <input className="input" placeholder="e.g. naume.official" value={f.ig_username} onChange={(e) => setF({ ...f, ig_username: e.target.value })} />
+          </Field>
+          <Field label="Linked Facebook Page ID (optional)">
+            <input className="input" placeholder="Page ID if routing via Page token" value={f.page_id} onChange={(e) => setF({ ...f, page_id: e.target.value })} />
+          </Field>
+          <Field label="Access Token *">
+            <PasswordInput placeholder="Paste Instagram / Page access token" value={f.access_token} onChange={(e) => setF({ ...f, access_token: e.target.value })} />
+          </Field>
+        </div>
+        <button
+          type="button"
+          className="btn btn-brand mt-2"
+          onClick={async () => {
+            setErr("");
+            try {
+              const r = await api("/settings/instagram/connect", { method: "POST", body: f });
+              setMsg(`Connected. Webhook: <API>/api/webhooks/instagram · Verify token: ${r.verify_token}`);
+              setF({ ig_account_id: "", ig_username: "", page_id: "", access_token: "" });
+              reload();
+            } catch (e: any) {
+              setErr(e.message);
+            }
+          }}
+        >
+          Connect Instagram
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function LeadCategoriesSettings() {
+  const { data, reload } = useApi<any[]>("/settings/lead-categories");
+  const [f, setF] = useState({ category: "", sub_category: "", color: "#3b82f6" });
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted">
+        Group leads by sales department (Category) and sub-group (Sub-category) — visible under Leads → Categories view.
+      </p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+        <input
+          className="input sm:col-span-4"
+          placeholder="Department / Category (e.g. Global Visa)"
+          value={f.category}
+          onChange={(e) => setF({ ...f, category: e.target.value })}
+        />
+        <input
+          className="input sm:col-span-4"
+          placeholder="Sub-category (e.g. Tourist Visa)"
+          value={f.sub_category}
+          onChange={(e) => setF({ ...f, sub_category: e.target.value })}
+        />
+        <input
+          type="color"
+          className="h-10 w-full cursor-pointer rounded-xl border border-border bg-card p-1 sm:col-span-2"
+          value={f.color}
+          onChange={(e) => setF({ ...f, color: e.target.value })}
+        />
+        <button
+          type="button"
+          className="btn btn-brand justify-center sm:col-span-2"
+          disabled={!f.category.trim()}
+          onClick={async () => {
+            await api("/settings/lead-categories", { method: "POST", body: f });
+            setF({ category: "", sub_category: "", color: "#3b82f6" });
+            reload();
+          }}
+        >
+          Add
+        </button>
+      </div>
+      <Table
+        cols={["Department", "Sub-category", "Color", ""]}
+        empty="No department categories added yet."
+        rows={(data || []).map((c: any) => [
+          <b key="cat">{c.category}</b>,
+          <span key="sub">{c.sub_category || "—"}</span>,
+          <span key="col" className="inline-block h-4 w-4 rounded-full border border-border" style={{ backgroundColor: c.color || "#6366f1" }} />,
+          <button
+            key="del"
+            type="button"
+            className="text-xs text-red-600 hover:underline"
+            onClick={async () => {
+              await api("/settings/lead-categories/" + c.id, { method: "DELETE" });
+              reload();
+            }}
+          >
+            Delete
+          </button>,
+        ])}
+      />
+    </div>
+  );
+}
+
 function General() {
   const { data } = useApi<any>("/settings/general");
+  const channels = useApi<any>("/settings/channels");
   const [f, setF] = useState<any>({});
   useEffect(() => {
     if (data) setF(data);
   }, [data]);
+  const [showIg, setShowIg] = useState(true);
+  useEffect(() => {
+    if (channels.data) setShowIg(channels.data.show_instagram !== false);
+  }, [channels.data]);
   const [pw, setPw] = useState<any>({ current: "", next: "" });
   if (!data) return <Loading />;
   return (
@@ -579,6 +770,27 @@ function General() {
         </Field>
       </div>
       <Save onSave={() => api("/settings/general", { method: "PUT", body: f })} />
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-subtle/40 p-3.5 text-sm">
+        <div>
+          <p className="font-semibold">Show Instagram DM Messaging</p>
+          <p className="text-xs text-muted">Display Instagram inbox in sidebar and Messages when using Instagram leads.</p>
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
+          <input
+            type="checkbox"
+            checked={showIg}
+            onChange={async (e) => {
+              const v = e.target.checked;
+              setShowIg(v);
+              await api("/settings/channels", { method: "PUT", body: { show_instagram: v } });
+              window.dispatchEvent(new Event("naume:channels-changed"));
+              playSound("save");
+            }}
+            className="h-4 w-4 accent-brand"
+          />
+          {showIg ? "Enabled" : "Hidden"}
+        </label>
+      </div>
       <h4 className="mt-6 mb-2 text-sm font-semibold">Change my password</h4>
       <div className="flex flex-wrap gap-2">
         <PasswordInput
@@ -604,9 +816,11 @@ function Panel({ p }: { p: string }) {
   if (p === "Automations") return <AutomationsPanel />;
   if (p === "AI Usage & Retention") return <UsageRetentionPanel />;
   if (p === "Pipeline Stages") return <Stages />;
+  if (p === "Lead Categories") return <LeadCategoriesSettings />;
   if (p === "Lead Routing") return <LeadRoutingPanel />;
   if (p === "Knowledge Base (RAG)") return <KnowledgeBasePanel />;
   if (p === "WhatsApp Flows") return <WhatsAppFlowsPanel />;
+  if (p === "Instagram DM") return <InstagramSettings />;
   if (p === "Facebook / Meta") return <Meta />;
   if (p === "WhatsApp Connections" || p === "Auto-Reply & AI") return <WA />;
   if (p === "Lead Sources") return <List path="sources" cols={["Slug", "Label"]} fields={[["slug", "slug (e.g. referral)"], ["label", "Label"]]} />;

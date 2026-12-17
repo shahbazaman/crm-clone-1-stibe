@@ -376,17 +376,17 @@ export default function Overview() {
             </p>
           </div>
 
-          <div className="relative z-10 mt-5 flex flex-wrap items-center gap-2.5">
+          <div className="relative z-10 mt-5 grid grid-cols-2 gap-2.5">
             <Link
               href="/messages"
-              className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-bold text-zinc-950 shadow-md transition-all hover:bg-zinc-200 active:scale-95"
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-bold text-zinc-950 shadow-md transition-all hover:bg-zinc-200 active:scale-95"
             >
               <MessageSquare size={15} />
               Open Inbox
             </Link>
             <Link
               href="/pipeline"
-              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-white/20 active:scale-95"
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-white/20 active:scale-95"
             >
               <Kanban size={15} />
               Pipeline

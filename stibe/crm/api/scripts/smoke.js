@@ -382,6 +382,38 @@ const brkNotifs = await call("GET", A + "/notifications");
 ok("1h break alert notification created", brkNotifs.s === 200 && brkNotifs.j.some((x) => /exceeded 1 hour/i.test(x.title)), brkNotifs.j);
 r = await call("POST", A + "/work/break", { kind: null });
 ok("end break", r.s === 200 && r.j.onBreak === false, r.j);
+
+// Category / Sub-category + dynamic column filters + Instagram DM + visibility toggle
+r = await call("POST", A + "/settings/lead-categories", { category: "Global Visa", sub_category: "Tourist Visa", color: "#2563eb" });
+ok("create lead category definition", r.s === 201 && r.j.category === "Global Visa" && r.j.sub_category === "Tourist Visa", r.j);
+const catLead = (await call("POST", A + "/leads", { name: "Nadia Visa", phone: "+919876501122", campaign: "Europe Summer 2026", category: "Global Visa", sub_category: "Tourist Visa" })).j;
+ok("lead stores category, sub_category, and campaign", catLead.category === "Global Visa" && catLead.sub_category === "Tourist Visa" && catLead.campaign === "Europe Summer 2026", catLead);
+const catTree = await call("GET", A + "/leads/categories");
+ok("leads/categories tree counts subcategories", catTree.s === 200 && catTree.j.categories?.some((c) => c.category === "Global Visa" && c.total_leads >= 1 && c.sub_categories?.some((s) => s.sub_category === "Tourist Visa" && s.leads >= 1)), catTree.j);
+const fltJson = encodeURIComponent(JSON.stringify([{ field: "campaign", op: "contains", value: "Europe Summer" }, { field: "sub_category", op: "eq", value: "Tourist Visa" }]));
+const fltRes = await call("GET", A + `/leads?filters=${fltJson}`);
+ok("dynamic column filters match campaign & sub_category", fltRes.s === 200 && fltRes.j.data?.some((x) => x.id === catLead.id), fltRes.j);
+
+// Instagram connection + inbound webhook + inbox API + Settings visibility toggle
+const igConnRes = await call("POST", A + "/settings/instagram/connect", { ig_account_id: "17841400001234", ig_username: "naume.official", access_token: "ig_test_tok" });
+ok("connect instagram account", igConnRes.s === 201 && igConnRes.j.ig_account_id === "17841400001234", igConnRes.j);
+const igHook = await call("POST", "/api/webhooks/instagram", {
+  object: "instagram",
+  entry: [{
+    id: "17841400001234",
+    messaging: [{ sender: { id: "ig_sender_99", username: "traveller_alex" }, recipient: { id: "17841400001234" }, message: { mid: "mid.100", text: "Hi, tourist visa details?" } }]
+  }]
+});
+ok("instagram webhook accepts DM payload", igHook.s === 200, igHook.s);
+const igConvs = await call("GET", A + "/instagram/conversations");
+ok("instagram conversations list shows inbound DM", igConvs.s === 200 && igConvs.j.some((c) => c.ig_user_id === "ig_sender_99" && c.unread >= 1), igConvs.j);
+const igThread = await call("GET", A + "/instagram/messages/ig_sender_99");
+ok("instagram thread loads & marks read", igThread.s === 200 && igThread.j.messages?.length >= 1 && igThread.j.lead?.source === "instagram", igThread.j);
+const chOff = await call("PUT", A + "/settings/channels", { show_instagram: false });
+const meOff = await call("GET", A + "/me");
+ok("settings channel toggle hides instagram in /me", chOff.s === 200 && chOff.j.show_instagram === false && meOff.j.show_instagram === false, meOff.j);
+await call("PUT", A + "/settings/channels", { show_instagram: true });
+
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
 r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);

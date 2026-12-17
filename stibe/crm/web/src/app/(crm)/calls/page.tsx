@@ -40,9 +40,9 @@ export default function Calls() {
     `/calls?${r}&page=${page}${out ? "&outcome=" + encodeURIComponent(out) : ""}${dir ? "&direction=" + encodeURIComponent(dir) : ""}${method ? "&method=" + encodeURIComponent(method) : ""}`
   );
 
-  if (!s.data) return <Loading />;
+  const sd = s.data || { total: "—", outbound: 0, inbound: 0, connected: "—", connectRate: 0, missed: "—", talk: 0, recordings: "—", leads_called: "—", trend: [], agents: [], geo: [] };
   const days: any = {};
-  s.data.trend.forEach((t: any) => {
+  (sd.trend || []).forEach((t: any) => {
     const d = t.d.slice(5, 10);
     days[d] = { d, ...(days[d] || {}), [t.outcome]: t.n };
   });
@@ -64,8 +64,8 @@ export default function Calls() {
         }
       />
       <ErrorBox msg={err} />
-      {methods.data && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-2 text-xs">
+        {methods.data ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50/50 px-3 py-1 dark:border-emerald-800 dark:bg-emerald-950/30">
               <Smartphone size={12} className="text-emerald-600" />
@@ -91,35 +91,43 @@ export default function Calls() {
               <b>{methods.data.webrtc?.enabled ? "Active" : "Off"}</b>
             </span>
           </div>
-          <div className="flex w-full items-start gap-2 sm:w-auto">
-            <input
-              className="input h-9 w-full sm:w-44 text-xs"
-              placeholder="Quick dial (+91...)"
-              value={quickNum}
-              onChange={(e) => setQuickNum(e.target.value)}
-            />
-            {quickNum.trim().length >= 3 && (
-              <div className="w-48">
-                <CallButton number={quickNum.trim()} knownLead={false} compact onStateChange={() => dialHist.reload()} />
-              </div>
-            )}
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="h-7 w-48 animate-pulse rounded-full bg-subtle/80" />
+            <span className="h-7 w-28 animate-pulse rounded-full bg-subtle/80" />
+            <span className="h-7 w-24 animate-pulse rounded-full bg-subtle/80" />
           </div>
+        )}
+        <div className="flex w-full items-start gap-2 sm:w-auto">
+          <input
+            className="input h-9 w-full sm:w-44 text-xs"
+            placeholder="Quick dial (+91...)"
+            value={quickNum}
+            onChange={(e) => setQuickNum(e.target.value)}
+          />
+          {quickNum.trim().length >= 3 && (
+            <div className="w-48">
+              <CallButton number={quickNum.trim()} knownLead={false} compact onStateChange={() => dialHist.reload()} />
+            </div>
+          )}
         </div>
-      )}
+      </div>
       <RangeBar value={range} onChange={setRange} options={["today", "yesterday", "7d", "30d", "month", "90d", "all"]} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Kpi dark idx={0} icon={<Phone size={15} />} label="Total Calls" value={s.data.total} hint={`${s.data.outbound} out · ${s.data.inbound} in`} />
-        <Kpi idx={1} icon={<PhoneCall size={15} />} iconClass="bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300" label="Connected" value={s.data.connected} hint={`${s.data.connectRate}% rate`} />
-        <Kpi idx={2} icon={<PhoneMissed size={15} />} iconClass="bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300" label="Missed / Busy" value={s.data.missed} />
-        <Kpi idx={3} icon={<Clock size={15} />} iconClass="bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-300" label="Total Talk Time" value={dur(s.data.talk)} />
-        <Kpi idx={4} icon={<Mic size={15} />} iconClass="bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-300" label="Recordings" value={s.data.recordings} />
-        <Kpi idx={5} icon={<Users size={15} />} label="Leads Called" value={s.data.leads_called} />
+        <Kpi dark idx={0} icon={<Phone size={15} />} label="Total Calls" value={sd.total} hint={`${sd.outbound} out · ${sd.inbound} in`} />
+        <Kpi idx={1} icon={<PhoneCall size={15} />} iconClass="bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300" label="Connected" value={sd.connected} hint={`${sd.connectRate}% rate`} />
+        <Kpi idx={2} icon={<PhoneMissed size={15} />} iconClass="bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300" label="Missed / Busy" value={sd.missed} />
+        <Kpi idx={3} icon={<Clock size={15} />} iconClass="bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-300" label="Total Talk Time" value={s.data ? dur(sd.talk) : "—"} />
+        <Kpi idx={4} icon={<Mic size={15} />} iconClass="bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-300" label="Recordings" value={sd.recordings} />
+        <Kpi idx={5} icon={<Users size={15} />} label="Leads Called" value={sd.leads_called} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card idx={1} title="Call Trend (30 days)" className="lg:col-span-2">
-          {s.data.trend.length ? (
+          {!s.data ? (
+            <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" />
+          ) : sd.trend.length ? (
             <CallsTrendLine data={Object.values(days)} />
           ) : (
             <p className="py-14 text-center text-sm text-muted">No calls in this period.</p>
@@ -127,9 +135,9 @@ export default function Calls() {
         </Card>
 
         <Card idx={2} title="Agent Performance">
-          {(s.data.agents || []).length ? (
+          {(sd.agents || []).length ? (
             <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-              {s.data.agents.map((a: any) => (
+              {sd.agents.map((a: any) => (
                 <div key={a.name} className="flex items-center justify-between border-b border-border/60 py-2 last:border-0">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{a.name}</p>
@@ -144,6 +152,8 @@ export default function Calls() {
                 </div>
               ))}
             </div>
+          ) : !s.data ? (
+            <div className="h-64 animate-pulse rounded-2xl bg-subtle/60" />
           ) : (
             <p className="py-14 text-center text-sm text-muted">No agent call activity yet.</p>
           )}
@@ -153,8 +163,9 @@ export default function Calls() {
       <Card idx={3} title="Domestic / GCC / International">
         <Table
           cols={["Region", "Calls", "Connected", "Talk Time"]}
+          loading={!s.data}
           empty="No calls."
-          rows={s.data.geo.map((g: any) => [g.g, g.total, g.connected, dur(g.talk)])}
+          rows={sd.geo.map((g: any) => [g.g, g.total, g.connected, dur(g.talk)])}
         />
       </Card>
 

@@ -8,11 +8,13 @@ import {
   Search, Crown, Coffee, RefreshCw, Settings, Moon, Sun, Bell, LogOut,
   Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Logo from "./Logo";
-import Enceladus from "./Enceladus";
 import InstallAppButton from "./InstallAppButton";
 import { api, useApi } from "@/lib/api";
 import { isSoundOn, playSound, setSoundOn } from "@/lib/sound";
+
+const Enceladus = dynamic(() => import("./Enceladus"), { ssr: false });
 
 const NAV = [
   ["/overview", "Dashboard", House, null, null],
@@ -58,9 +60,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [brkAlertDismissed, setBrkAlertDismissed] = useState(false);
   const [brkAlertedSound, setBrkAlertedSound] = useState(false);
 
-  const me = useApi<any>(ready ? "/me" : null);
-  const unread = useApi<any>(ready ? "/whatsapp/unread" : null);
-  const rem = useApi<any>(ready ? "/reminders/summary" : null);
+  const me = useApi<any>("/me");
+  const unread = useApi<any>("/whatsapp/unread");
+  const rem = useApi<any>("/reminders/summary");
   const notifs = useApi<any[]>(ready && menu === "notif" ? "/notifications" : null);
 
   useEffect(() => {
@@ -248,9 +250,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     if (next) playSound("toggle");
   };
 
-  if (!ready || (!me.data && !me.error)) {
-    return <div className="p-8 text-sm text-muted">Loading workspace…</div>;
-  }
   if (me.error && !me.data) {
     return (
       <div className="p-8 text-sm">
@@ -264,12 +263,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const u = me.data;
   const iconBtn =
     "relative grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted transition-all duration-150 hover:bg-subtle hover:text-foreground active:scale-95";
-  const initials = (u?.name || "?")
+  const initials = (u?.name || "")
     .split(" ")
     .map((x: string) => x[0])
+    .filter(Boolean)
     .slice(0, 2)
     .join("")
-    .toUpperCase();
+    .toUpperCase() || "·";
   const logout = async () => {
     playSound("toggle");
     await api("/auth/logout", { method: "POST" }).catch(() => {});
@@ -611,8 +611,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 {initials}
               </span>
               <div className="hidden leading-tight lg:block">
-                <p className="text-sm font-bold">{u?.name}</p>
-                <p className="text-xs capitalize text-muted">{u?.role?.replace("_", " ")}</p>
+                <p className="text-sm font-bold">{u?.name || "Workspace"}</p>
+                <p className="text-xs capitalize text-muted">{u?.role ? u.role.replace("_", " ") : "Loading…"}</p>
               </div>
             </div>
             <button className={`${iconBtn} hidden sm:grid`} onClick={logout} aria-label="Logout" title="Logout">

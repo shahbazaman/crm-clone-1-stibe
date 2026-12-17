@@ -1,7 +1,8 @@
 "use client";
 import { Suspense, useEffect, useState } from "react"; import { useSearchParams, useRouter } from "next/navigation"; import Link from "next/link";
 import dynamic from "next/dynamic";
-import { PageHeader, Modal, Field, Table, Pager, ErrorBox, Tabs, PasswordInput } from "@/components/ui"; import { useApi, api, download, SOURCE_LABEL, ago } from "@/lib/api"; import AddLead from "@/components/AddLead"; import { Upload, Download, Copy, UserPlus, Route, Plus, MessageSquare, Phone, Mail, Sparkles } from "lucide-react";
+import { PageHeader, Modal, Field, Table, Pager, ErrorBox, Tabs, PasswordInput } from "@/components/ui"; import { useApi, api, download, SOURCE_LABEL, ago } from "@/lib/api"; import { Upload, Download, Copy, UserPlus, Route, Plus, MessageSquare, Phone, Mail, Sparkles } from "lucide-react";
+const AddLead = dynamic(() => import("@/components/AddLead"), { ssr: false });
 const LeadDetailsDrawer = dynamic(() => import("@/components/LeadDetailsDrawer"), { ssr: false });
 const AV_COLS = ["#15803d", "#b45309", "#1d4ed8", "#7B392D", "#0f766e", "#6d28d9"];
 function leadInitials(n?: string) { const p = String(n || "").trim().split(/\s+/).filter(Boolean); return !p.length ? "NA" : p.length === 1 ? p[0].slice(0, 2).toUpperCase() : (p[0][0] + p[p.length - 1][0]).toUpperCase(); }
@@ -21,14 +22,23 @@ function Leads() {
     return () => clearTimeout(t);
   }, [qs]);
   const [assigned, setAssigned] = useState(sp.get("assigned") || ""); const [priority, setPriority] = useState("");
-  const query = new URLSearchParams({ sort, page: String(page), limit: "25", ...(debouncedQs && { q: debouncedQs }), ...(stage && { stage }), ...(assigned && { assigned }), ...(priority && { priority }), ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}) }).toString();
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const [knownTotal, setKnownTotal] = useState(0);
+  const useCursor = sort === "created_desc" && page > 0 && Boolean(cursors[page]);
+  const query = new URLSearchParams({ sort, page: useCursor ? "0" : String(page), limit: "25", ...(useCursor ? { cursor: cursors[page] } : {}), ...(debouncedQs && { q: debouncedQs }), ...(stage && { stage }), ...(assigned && { assigned }), ...(priority && { priority }), ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}) }).toString();
   const leads = useApi<any>("/leads?" + query); const counts = useApi<any>("/leads/counts"); const stages = useApi<any[]>("/settings/stages"); const team = useApi<any>("/team"); const openId = sp.get("lead"); const detail = useApi<any>(openId ? "/leads/" + openId : null);
   const [assignTo, setAssignTo] = useState(""); const [dups, setDups] = useState<any[]>([]); const [route, setRoute] = useState<any>({});
-  useEffect(() => { setPage(0); }, [src, stage, debouncedQs, sort, assigned, priority]);
+  useEffect(() => { setPage(0); setCursors([""]); }, [src, stage, debouncedQs, sort, assigned, priority]);
+  useEffect(() => {
+    if (typeof leads.data?.total === "number") setKnownTotal(leads.data.total);
+    if (leads.data?.nextCursor) {
+      setCursors((prev) => (prev[page + 1] === leads.data.nextCursor ? prev : Object.assign([...prev], { [page + 1]: leads.data.nextCursor })));
+    }
+  }, [leads.data, page]);
   const tabs = [{ id: "all", label: `All ${counts.data?.total ?? ""}` }, ...Object.entries(counts.data?.bySource || {}).map(([s, n]) => ({ id: s, label: `${SOURCE_LABEL[s] || s} ${n}` })), ...(counts.data?.routed ? [{ id: "routed", label: `Routed In ${counts.data.routed}` }] : [])];
   const act = async (fn: () => Promise<any>, ok = "") => { setErr(""); try { await fn(); setMsg(ok); leads.reload(); counts.reload(); detail.reload(); } catch (e: any) { setErr(e.message); } };
   return (<>
-    <PageHeader title="Leads" sub={`${(leads.data?.total ?? 0).toLocaleString()} total leads`} actions={<>
+    <PageHeader title="Leads" sub={`${(leads.data?.total ?? knownTotal).toLocaleString()} total leads`} actions={<>
       <button className="btn btn-ghost" onClick={() => setModal("assign")}><UserPlus size={14} />Assign All</button><button className="btn btn-ghost" onClick={() => setModal("route")}><Route size={14} />Route Campaign</button>
       <Link href="/messages" className="btn btn-ghost"><MessageSquare size={14} />WhatsApp</Link>
       <button className="btn btn-brand" onClick={() => setModal("add")}><Plus size={14} />Add Lead</button><button className="btn btn-ghost" onClick={() => setModal("import")}><Upload size={14} />Import</button>
@@ -41,7 +51,7 @@ function Leads() {
       <select className="input w-full sm:max-w-44" value={assigned} onChange={(e) => setAssigned(e.target.value)}><option value="">Anyone</option><option value="unassigned">Unassigned</option>{team.data?.data?.map((u: any) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>
       <select className="input w-full sm:max-w-36" value={priority} onChange={(e) => setPriority(e.target.value)}><option value="">Any priority</option>{["low", "medium", "high", "urgent"].map((p) => <option key={p}>{p}</option>)}</select>
       <select className="input w-full sm:max-w-48" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort leads">{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
-    <Table cols={["Created", "Lead", "Stage", "Score", "Age", "Source", "Campaign", "Priority", "Assigned", "Last activity"]} empty="No leads match. Add a lead, import a CSV, or connect Meta / WhatsApp / Exotel to start receiving them." onRow={(i) => router.push("/leads?lead=" + leads.data.data[i].id)}
+    <Table cols={["Created", "Lead", "Stage", "Score", "Age", "Source", "Campaign", "Priority", "Assigned", "Last activity"]} loading={leads.loading} empty="No leads match. Add a lead, import a CSV, or connect Meta / WhatsApp / Exotel to start receiving them." onRow={(i) => router.push("/leads?lead=" + leads.data.data[i].id)}
       rows={(leads.data?.data || []).map((l: any) => [
         <span key="c" className="text-xs text-muted">{ago(l.created_at)}</span>,
         <div key="n" className="flex items-start gap-2.5 py-0.5">
@@ -67,7 +77,7 @@ function Leads() {
         l.assignee_name ? <span key="asg" className="inline-flex items-center gap-1.5 text-xs"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white" style={{ backgroundColor: leadCol(l.assignee_name) }}>{leadInitials(l.assignee_name)}</span><span className="truncate max-w-28">{l.assignee_name}</span></span> : <span key="asg" className="text-xs text-muted">—</span>,
         <span key="la" className="text-xs text-muted">{ago(l.last_activity_at)}</span>,
       ])} />
-    <Pager page={page} total={leads.data?.total || 0} per={25} set={setPage} />
+    <Pager page={page} total={leads.data?.total ?? knownTotal} per={25} set={setPage} />
     {openId && detail.data && (
       <LeadDetailsDrawer
         lead={detail.data}

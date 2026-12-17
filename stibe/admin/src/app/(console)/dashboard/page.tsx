@@ -1,9 +1,14 @@
 "use client";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { Building2, Users, Target, IndianRupee, CheckCircle2, AlertCircle } from "lucide-react";
 import { PageHeader, Kpi, Card, Table, Loading } from "@/components/ui";
 import { useApi, fdate, inr } from "@/lib/api";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+
+const RevenueTrendChart = dynamic(() => import("@/components/RevenueTrendChart"), {
+  ssr: false,
+  loading: () => <div className="h-56 animate-pulse rounded-xl bg-subtle/60" />,
+});
 
 export default function D() {
   const { data: d } = useApi<any>("/dashboard");
@@ -33,16 +38,7 @@ export default function D() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card idx={1} title="Revenue Trend" className="lg:col-span-2">
           {d.revenue_trend?.length ? (
-            <div className="h-56">
-              <ResponsiveContainer>
-                <BarChart data={d.revenue_trend}>
-                  <XAxis dataKey="m" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Bar dataKey="revenue" fill="#7B392D" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <RevenueTrendChart data={d.revenue_trend} />
           ) : (
             <p className="py-14 text-center text-sm text-muted">No revenue data yet</p>
           )}

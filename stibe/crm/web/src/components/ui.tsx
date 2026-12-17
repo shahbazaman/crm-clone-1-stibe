@@ -221,7 +221,7 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
 
 export const rq = (r: string) => (r.startsWith("from=") ? r : "range=" + r);
 
-export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols: string[]; rows: ReactNode[][]; empty?: string; onRow?: (i: number) => void }) {
+export function Table({ cols, rows, empty = "Nothing here yet.", onRow, loading = false }: { cols: string[]; rows: ReactNode[][]; empty?: string; onRow?: (i: number) => void; loading?: boolean }) {
   return (
     <div className="bento animate-bento-reveal overflow-x-auto">
       <table className="w-full whitespace-nowrap">
@@ -229,18 +229,28 @@ export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols
           <tr>{cols.map((c) => <th key={c} className="th">{c}</th>)}</tr>
         </thead>
         <tbody>
-          {rows.map((r, i) => (
-            <tr
-              key={i}
-              onClick={() => onRow?.(i)}
-              className={`transition-colors duration-150 ${onRow ? "cursor-pointer hover:bg-subtle/90" : "hover:bg-subtle/40"}`}
-            >
-              {r.map((c, j) => <td key={j} className="td">{c}</td>)}
-            </tr>
-          ))}
+          {loading && !rows.length
+            ? Array.from({ length: 6 }).map((_, i) => (
+                <tr key={`sk-${i}`} className="border-b border-border/40">
+                  {cols.map((c, j) => (
+                    <td key={c + j} className="td">
+                      <div className="h-4 w-24 animate-pulse rounded bg-subtle/80" />
+                    </td>
+                  ))}
+                </tr>
+              ))
+            : rows.map((r, i) => (
+                <tr
+                  key={i}
+                  onClick={() => onRow?.(i)}
+                  className={`transition-colors duration-150 ${onRow ? "cursor-pointer hover:bg-subtle/90" : "hover:bg-subtle/40"}`}
+                >
+                  {r.map((c, j) => <td key={j} className="td">{c}</td>)}
+                </tr>
+              ))}
         </tbody>
       </table>
-      {!rows.length && <Empty text={empty} />}
+      {!loading && !rows.length && <Empty text={empty} />}
     </div>
   );
 }

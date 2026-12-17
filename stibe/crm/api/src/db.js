@@ -4,6 +4,7 @@ export const pool = new pg.Pool({
   max: Number(process.env.PG_POOL_MAX || 25),
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
+  statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 12_000),
 });
 pool.on("error", (err) => {
   console.error("[pg pool error]", err.message);

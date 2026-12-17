@@ -80,7 +80,21 @@ async function recordAiUsage(tid, { aiCalls = 0, aiTokens = 0, sttCalls = 0, stt
     [tid, aiCalls, aiTokens, sttCalls, sttSeconds]
   ).catch(() => {});
   if (process.env.NODE_ENV !== "test") {
-    console.log(JSON.stringify({ ts: new Date().toISOString(), type: "ai_usage", tid, aiCalls, aiTokens, sttCalls, sttSeconds, ...meta }));
+    const { model = null, prov = null, ...restMeta } = meta || {};
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        type: "ai_usage",
+        tenantId: tid,
+        model,
+        provider: prov,
+        tokens: aiTokens,
+        audioSeconds: sttSeconds,
+        aiCalls,
+        sttCalls,
+        ...restMeta,
+      })
+    );
   }
 }
 
@@ -182,14 +196,14 @@ export function buildGroqCandidateModels(cfg, tier = "default") {
   return [...new Set(list.filter(Boolean))];
 }
 
-async function callOpenAiCompat(url, apiKey, model, messages, { json, max, extraHeaders = {} }) {
+async function callOpenAiCompat(url, apiKey, model, messages, { json, max, extraHeaders = {}, timeoutMs = 20_000 }) {
   const safeMessages =
     json && !messages.some((m) => /json/i.test(String(m?.content || "")))
       ? [{ role: "system", content: "Respond in valid JSON." }, ...messages]
       : messages;
   const r = await fetch(url, {
     method: "POST",
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       Authorization: "Bearer " + apiKey,
       "Content-Type": "application/json",
@@ -374,6 +388,193 @@ export async function ai(tid, messages, { json = false, max = 1200, tier = "defa
       err?.message || "No AI provider key configured (Admin → Settings → AI, or Settings → Integrations → AI keys)"
     ),
     { status: err ? 502 : 412 }
+  );
+}
+
+function buildStreamSignal(timeoutMs, externalSignal) {
+  const timer = AbortSignal.timeout(timeoutMs);
+  if (!externalSignal) return timer;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([timer, externalSignal]);
+  const ac = new AbortController();
+  const abort = () => ac.abort();
+  timer.addEventListener("abort", abort, { once: true });
+  externalSignal.addEventListener("abort", abort, { once: true });
+  return ac.signal;
+}
+
+async function readSseLines(body, onDataLine) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line.startsWith("data:")) {
+        onDataLine(line.slice(5).trim());
+      }
+    }
+  }
+  const tail = buf.trim();
+  if (tail.startsWith("data:")) onDataLine(tail.slice(5).trim());
+}
+
+async function streamOpenAiCompat(url, apiKey, model, messages, { max, extraHeaders = {}, onDelta, signal, timeoutMs = 20_000 }) {
+  const r = await fetch(url, {
+    method: "POST",
+    signal: buildStreamSignal(timeoutMs, signal),
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+      ...extraHeaders,
+    },
+    body: JSON.stringify({ model, messages, max_tokens: max, stream: true }),
+  });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw Object.assign(new Error(j.error?.message || `HTTP ${r.status}`), { status: r.status });
+  }
+  const ctype = r.headers.get("content-type") || "";
+  if (!r.body || !ctype.includes("text/event-stream")) {
+    const j = await r.json().catch(() => ({}));
+    const text = j.choices?.[0]?.message?.content || "";
+    if (text && onDelta) onDelta(text);
+    const tokens = Number(j.usage?.total_tokens || 0) || Math.ceil((JSON.stringify(messages).length + text.length) / 4);
+    return { text, tokens };
+  }
+  let text = "";
+  let tokens = 0;
+  await readSseLines(r.body, (payload) => {
+    if (!payload || payload === "[DONE]") return;
+    try {
+      const evt = JSON.parse(payload);
+      const delta = evt.choices?.[0]?.delta?.content;
+      if (delta) {
+        text += delta;
+        onDelta?.(delta);
+      }
+      if (evt.usage?.total_tokens) tokens = Number(evt.usage.total_tokens);
+    } catch {
+      // ignore partial/keepalive JSON
+    }
+  });
+  if (!tokens) tokens = Math.ceil((JSON.stringify(messages).length + text.length) / 4);
+  return { text, tokens };
+}
+
+/** Stream chat completion token-by-token across configured providers with 20s timeout & fast-tier routing. */
+export async function aiStream(tid, messages, { max = 500, tier = "fast", onDelta, signal, timeoutMs = 20_000 } = {}) {
+  const c = await resolveAiConfig(tid);
+  await checkAndNotifyAiCap(tid, c.byok, "ai");
+
+  const order =
+    c.provider === "gemini"
+      ? ["gemini", "openrouter", "groq", "xai"]
+      : c.provider === "openrouter"
+      ? ["openrouter", "gemini", "groq", "xai"]
+      : c.provider === "xai"
+      ? ["xai", "openrouter", "groq", "gemini"]
+      : ["groq", "openrouter", "gemini", "xai"];
+
+  const t0 = Date.now();
+  let err;
+  for (const prov of order) {
+    if (signal?.aborted) throw new Error("Request aborted");
+    try {
+      if (prov === "groq" && c.groqKey) {
+        const keySig = c.groqKey.slice(0, 14) + ":" + c.groqKey.slice(-6) + ":" + tier;
+        const cachedModel = groqWorkingCache.get(keySig);
+        const candidates = [...new Set([cachedModel, ...buildGroqCandidateModels(c, tier)].filter(Boolean))];
+        for (const model of candidates) {
+          try {
+            const out = await streamOpenAiCompat("https://api.groq.com/openai/v1/chat/completions", c.groqKey, model, messages, { max, onDelta, signal, timeoutMs });
+            groqWorkingCache.set(keySig, model);
+            await recordAiUsage(tid, { aiCalls: 1, aiTokens: out.tokens, meta: { prov, model, tier, stream: true, byok: c.byok, ms: Date.now() - t0 } });
+            return out.text;
+          } catch (e) {
+            err = e;
+            if (!isModelAccessErr(e)) throw e;
+          }
+        }
+        if (isModelAccessErr(err)) throw err;
+      }
+      if (prov === "xai" && c.xaiKey) {
+        const out = await streamOpenAiCompat("https://api.x.ai/v1/chat/completions", c.xaiKey, c.xaiModel, messages, { max, onDelta, signal, timeoutMs });
+        await recordAiUsage(tid, { aiCalls: 1, aiTokens: out.tokens, meta: { prov, model: c.xaiModel, tier, stream: true, byok: c.byok, ms: Date.now() - t0 } });
+        return out.text;
+      }
+      if (prov === "openrouter" && c.openrouterKey) {
+        const model = c.openrouterModel;
+        const out = await streamOpenAiCompat("https://openrouter.ai/api/v1/chat/completions", c.openrouterKey, model, messages, {
+          max,
+          onDelta,
+          signal,
+          timeoutMs,
+          extraHeaders: { "HTTP-Referer": process.env.APP_URL || "http://localhost:3000", "X-Title": "Naume CRM" },
+        });
+        await recordAiUsage(tid, { aiCalls: 1, aiTokens: out.tokens, meta: { prov, model, tier, stream: true, byok: c.byok, ms: Date.now() - t0 } });
+        return out.text;
+      }
+      if (prov === "gemini" && c.geminiKey) {
+        const gemModels = [...new Set([tier === "fast" ? c.geminiFastModel : c.geminiModel, "gemini-2.5-flash", "gemini-flash-latest"].filter(Boolean))];
+        const sys = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+        for (const model of gemModels) {
+          try {
+            const r = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${c.geminiKey}`,
+              {
+                method: "POST",
+                signal: buildStreamSignal(timeoutMs, signal),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  systemInstruction: sys ? { parts: [{ text: sys }] } : undefined,
+                  contents: messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+                  generationConfig: { maxOutputTokens: max },
+                }),
+              }
+            );
+            if (!r.ok) {
+              const j = await r.json().catch(() => ({}));
+              throw Object.assign(new Error(j.error?.message || `HTTP ${r.status}`), { status: r.status });
+            }
+            let text = "";
+            let tokens = 0;
+            if (r.body) {
+              await readSseLines(r.body, (payload) => {
+                if (!payload || payload === "[DONE]") return;
+                try {
+                  const evt = JSON.parse(payload);
+                  const delta = evt.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                  if (delta) {
+                    text += delta;
+                    onDelta?.(delta);
+                  }
+                  if (evt.usageMetadata?.totalTokenCount) tokens = Number(evt.usageMetadata.totalTokenCount);
+                } catch {
+                  // ignore malformed sse frame
+                }
+              });
+            }
+            if (!tokens) tokens = Math.ceil((JSON.stringify(messages).length + text.length) / 4);
+            await recordAiUsage(tid, { aiCalls: 1, aiTokens: tokens, meta: { prov, model, tier, stream: true, byok: c.byok, ms: Date.now() - t0 } });
+            return text;
+          } catch (ge) {
+            err = ge;
+            if (!isModelAccessErr(ge)) throw ge;
+          }
+        }
+      }
+    } catch (e) {
+      err = e;
+    }
+  }
+  throw Object.assign(
+    new Error(err?.message || "No AI provider key configured (Admin → Settings → AI, or Settings → Integrations → AI keys)"),
+    { status: err?.status || (err ? 502 : 412) }
   );
 }
 

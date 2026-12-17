@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import { Sparkles, Send, X, ChevronRight, ChevronLeft } from "lucide-react";
-import { api } from "@/lib/api";
 
 const SUGGEST = [
   "Campaign performance overview",
@@ -35,15 +34,84 @@ export default function Enceladus() {
 
   const send = async (t: string) => {
     if (!t.trim() || busy) return;
+    const history = msgs.map((m) => ({ role: m.role, content: m.content }));
     const next = [...msgs, { role: "user" as const, content: t }];
     setMsgs(next);
     setQ("");
     setBusy(true);
     try {
-      const r = await api("/ai/chat", { method: "POST", body: { message: t, history: msgs.map((m) => ({ role: m.role, content: m.content })) } });
-      setMsgs([...next, { role: "assistant", content: r.reply, sources: r.sources || [] }]);
+      const resp = await fetch("/api/v1/crm/ai/chat/stream", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+        body: JSON.stringify({ message: t, history }),
+      });
+      if (resp.status === 401) {
+        location.href = "/login";
+        return;
+      }
+      const ctype = resp.headers.get("content-type") || "";
+      if (!resp.ok || !ctype.includes("text/event-stream") || !resp.body) {
+        const j = await resp.json().catch(() => ({}));
+        throw new Error(j.error || "AI request failed");
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let evtName = "message";
+      let accText = "";
+      let accSources: { title: string; category: string }[] = [];
+      let streamErr = "";
+      setMsgs([...next, { role: "assistant", content: "", sources: [] }]);
+
+      const handleFrame = (name: string, raw: string) => {
+        try {
+          const data = JSON.parse(raw);
+          if (name === "sources" && Array.isArray(data)) {
+            accSources = data;
+          } else if (name === "delta" && data?.delta) {
+            accText += data.delta;
+            setBusy(false);
+          } else if (name === "done") {
+            if (typeof data?.reply === "string" && data.reply) accText = data.reply;
+            if (Array.isArray(data?.sources)) accSources = data.sources;
+          } else if (name === "error") {
+            streamErr = data?.error || "AI stream error";
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+        setMsgs([
+          ...next,
+          {
+            role: "assistant",
+            content: streamErr ? "⚠ " + streamErr : accText || (busy ? "Thinking…" : ""),
+            sources: accSources,
+          },
+        ]);
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) !== -1) {
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          evtName = "message";
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) evtName = line.slice(6).trim();
+            else if (line.startsWith("data:")) handleFrame(evtName, line.slice(5).trim());
+          }
+        }
+      }
+      if (!accText && !streamErr) {
+        setMsgs([...next, { role: "assistant", content: "No response received.", sources: accSources }]);
+      }
     } catch (e: any) {
-      setMsgs([...next, { role: "assistant", content: "⚠ " + e.message }]);
+      setMsgs([...next, { role: "assistant", content: "⚠ " + (e?.message || "AI error") }]);
     }
     setBusy(false);
   };
@@ -55,12 +123,12 @@ export default function Enceladus() {
           onClick={() => setHidden(false)}
           aria-label="Show Naume Bot AI"
           title="Show Naume Bot AI"
-          className="fixed bottom-[4.75rem] right-0 z-40 grid h-10 w-6 place-items-center rounded-l-full bg-brand text-cream shadow-md transition-all hover:w-8 md:bottom-6"
+          className="fixed bottom-[5.5rem] right-0 z-40 grid h-10 w-6 place-items-center rounded-l-full bg-brand text-brand-fg shadow-md transition-all hover:w-8 md:bottom-6"
         >
           <ChevronLeft size={14} />
         </button>
       ) : (
-        <div className="fixed bottom-[4.5rem] right-3 z-40 flex items-center gap-1 md:bottom-5 md:right-5">
+        <div className="fixed bottom-[5.25rem] right-3 z-40 flex items-center gap-1 md:bottom-5 md:right-5">
           <button
             onClick={() => { setOpen(false); setHidden(true); }}
             aria-label="Hide Naume Bot button"
@@ -73,17 +141,17 @@ export default function Enceladus() {
             onClick={() => setOpen((o) => !o)}
             aria-label="Naume Bot AI"
             title="Ask Naume Bot AI"
-            className="relative grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7B392D] to-[#A5513F] text-[#EBDECD] shadow-lg ring-2 ring-[#EBDECD]/35 transition-all duration-200 hover:scale-105 hover:brightness-110 active:scale-95"
+            className="relative grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-brand to-brand2 text-brand-fg shadow-lg ring-2 ring-cream/35 transition-all duration-200 hover:scale-105 hover:brightness-110 active:scale-95"
           >
             <NaumeBotLogo className="h-6 w-6" />
-            <Sparkles size={10} className="absolute right-2 top-2 text-[#EBDECD]" />
+            <Sparkles size={10} className="absolute right-2 top-2 text-brand-fg/90" />
           </button>
         </div>
       )}
 
       {open && (
         <div className="bento animate-dialog fixed bottom-32 right-3 z-40 flex h-[70dvh] max-h-[500px] w-[360px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden shadow-2xl md:bottom-20 md:right-5">
-          <div className="flex items-center justify-between bg-gradient-to-r from-[#7B392D] to-[#A5513F] px-4 py-3 text-cream">
+          <div className="flex items-center justify-between bg-gradient-to-r from-brand to-brand2 px-4 py-3 text-brand-fg">
             <div className="flex items-center gap-2.5">
               <span className="grid h-8 w-8 place-items-center rounded-xl bg-white/15 ring-1 ring-white/25">
                 <NaumeBotLogo className="h-5 w-5" />

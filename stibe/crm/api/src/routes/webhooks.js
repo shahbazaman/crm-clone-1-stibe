@@ -1,4 +1,4 @@
-import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting, getIntegration } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText, sendMedia } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { retrieveKnowledgeBase } from "../rag.js"; import { routeLeadToCounselor } from "../routing.js"; import { recomputeLeadScore } from "../scoring.js";
+import { Router } from "express"; import crypto from "crypto"; import { q, one, rows, wrap, normPhone, logActivity, getSetting, getIntegration } from "../util.js"; import { decrypt } from "../crypto.js"; import { mapOutcome, countryGroup } from "../integrations/exotel.js"; import { sendText, sendMedia } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { retrieveKnowledgeBase } from "../rag.js"; import { routeLeadToCounselor } from "../routing.js"; import { recomputeLeadScore } from "../scoring.js"; import { invalidateTenantCache } from "../redis.js";
 const r = Router();
 
 function verifyMetaSignature(req) {
@@ -126,7 +126,7 @@ r.post("/whatsapp", wrap(async (req, res) => {
     for (const s of v.statuses || []) { await q("UPDATE whatsapp_messages SET status=$1 WHERE wa_message_id=$2", [s.status, s.id]); await q("UPDATE whatsapp_campaign_recipients SET status=$1, error_code=$3, error_text=$4, updated_at=now() WHERE wa_message_id=$2", [s.status, s.id, s.errors?.[0]?.code ? String(s.errors[0].code) : null, s.errors?.[0]?.title || null]); }
     for (const m of v.messages || []) { const from = "+" + m.from; const body = m.text?.body || m.button?.text || m.interactive?.button_reply?.title || `[${m.type}]`; const name = v.contacts?.[0]?.profile?.name;
       const { lead, created } = await upsertLead(tid, { name, phone: from, source: "whatsapp" }); await q("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,media_type) VALUES($1,$2,$3,'in',$4,$5,$6)", [tid, lead?.id, from, body, m.id, m.type === "text" ? null : m.type]);
-      if (lead) { await logActivity(tid, lead.id, null, "whatsapp", "WhatsApp received", body); await recomputeLeadScore(tid, lead.id).catch(() => {}); }
+      if (lead) { await logActivity(tid, lead.id, null, "whatsapp", "WhatsApp received", body); await recomputeLeadScore(tid, lead.id).catch(() => {}); } else { await invalidateTenantCache(tid); }
       const paused = await one("SELECT 1 FROM wa_chat_pause WHERE tenant_id=$1 AND wa_number=$2 AND paused_until>now()", [tid, from]);
       let flowHandled = false;
       if (!paused) {
@@ -182,7 +182,7 @@ r.all("/exotel/:tid", wrap(async (req, res) => { const b = { ...req.query, ...re
     ON CONFLICT (tenant_id,call_sid) WHERE call_sid IS NOT NULL DO UPDATE SET outcome=EXCLUDED.outcome, duration_sec=EXCLUDED.duration_sec, recording_url=COALESCE(EXCLUDED.recording_url,exotel_call_logs.recording_url), lead_id=COALESCE(exotel_call_logs.lead_id,EXCLUDED.lead_id), raw=EXCLUDED.raw`,
     [tid, b.CallSid, lead?.id, agent?.id, dir, b.From, b.To, outcome, dur, b.RecordingUrl || null, countryGroup(lead_no || ""), b]);
   if (lead) { await logActivity(tid, lead.id, agent?.id, "call", `${dir === "inbound" ? "Incoming" : "Outgoing"} call — ${outcome}`, null, { duration: dur });
-    if (outcome !== "connected" && dir === "inbound") await q("UPDATE leads SET stage='missed_call' WHERE id=$1 AND stage='new_inquiry'", [lead.id]); }
+    if (outcome !== "connected" && dir === "inbound") await q("UPDATE leads SET stage='missed_call' WHERE id=$1 AND stage='new_inquiry'", [lead.id]); } else { await invalidateTenantCache(tid); }
   res.sendStatus(200); }));
 // ---- Instagram DM webhook ----
 r.get("/instagram", wrap(async (req, res) => {

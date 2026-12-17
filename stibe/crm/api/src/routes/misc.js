@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js"; import { checkOverlongBreaks } from "../scheduler.js";
+import { Router } from "express"; import { z } from "zod"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js"; import { checkOverlongBreaks } from "../scheduler.js";
 export const search = Router(); export const notif = Router(); export const work = Router(); export const enc = Router(); export const profile = Router();
 search.get("/", wrap(async (req, res) => {
   const s = (req.query.q || "").trim();
@@ -22,10 +22,29 @@ search.get("/", wrap(async (req, res) => {
 }));
 notif.get("/", wrap(async (req, res) => res.json(await rows("SELECT * FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY created_at DESC LIMIT 30", [req.user.tid, req.user.uid]))));
 notif.post("/read", wrap(async (req, res) => { await q("UPDATE notifications SET read_at=now() WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) AND read_at IS NULL", [req.user.tid, req.user.uid]); res.json({ ok: true }); }));
+const UI_PREFS_SCHEMA = z.object({
+  theme: z.enum(["naume", "sapphire", "emerald", "rubellite", "topaz", "amethyst", "aquamarine", "peridot", "tourmaline", "onyx", "diamond"]).optional(),
+  mode: z.enum(["light", "dark"]).optional(),
+  navLayout: z.enum(["sidebar", "dock"]).optional(),
+  chartModes: z.record(z.string().max(64), z.enum(["standard", "dot", "bar3d"])).optional(),
+}).strict();
+
 profile.get("/", wrap(async (req, res) => {
-  const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]);
+  const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, COALESCE(u.ui_prefs,'{}'::jsonb) ui_prefs, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]);
   const channels = await getSetting(req.user.tid, "channels", { show_instagram: true });
   res.json({ ...u, show_instagram: channels?.show_instagram !== false, channels: { show_instagram: channels?.show_instagram !== false } });
+}));
+profile.patch("/preferences", wrap(async (req, res) => {
+  const parsed = UI_PREFS_SCHEMA.safeParse(req.body || {});
+  if (!parsed.success) throw bad(parsed.error.issues[0]?.message || "Invalid preferences payload");
+  const cur = (await one("SELECT COALESCE(ui_prefs,'{}'::jsonb) ui_prefs FROM users WHERE id=$1", [req.user.uid]))?.ui_prefs || {};
+  const next = {
+    ...cur,
+    ...parsed.data,
+    chartModes: { ...(cur.chartModes || {}), ...(parsed.data.chartModes || {}) },
+  };
+  const upd = await one("UPDATE users SET ui_prefs=$1::jsonb WHERE id=$2 RETURNING ui_prefs", [JSON.stringify(next), req.user.uid]);
+  res.json({ ok: true, ui_prefs: upd?.ui_prefs || next });
 }));
 profile.patch("/", wrap(async (req, res) => { await q("UPDATE users SET phone=COALESCE($1,phone), full_name=COALESCE($2,full_name) WHERE id=$3", [req.body.phone, req.body.name, req.user.uid]); res.json({ ok: true }); }));
 profile.post("/password", wrap(async (req, res) => {
@@ -80,40 +99,77 @@ work.get("/break", wrap(async (req, res) => {
   res.json({ kind: b.kind, started_at: b.started_at, elapsed_sec: elapsedSec, over_limit: elapsedSec >= 3600 });
 }));
 // Naume Bot AI: answers questions using Hybrid RAG (live CRM SQL retrieval + tenant Knowledge Base chunks)
+async function buildNaumeBotMessages(t, user, message, history = []) {
+  const [ctx, kbHits] = await Promise.all([
+    retrieveLiveCrmContext(t, user, message),
+    retrieveKnowledgeBase(t, message, 5),
+  ]);
+  const kbBlock = kbHits.length
+    ? "\nKNOWLEDGE BASE DOCS:\n" + kbHits.map((k, idx) => `[KB-${idx + 1}: ${k.title} (${k.category})] ${k.snippet}`).join("\n")
+    : "";
+  const msgs = [
+    {
+      role: "system",
+      content:
+        "You are Naume Bot, the AI assistant inside Naume CRM. Answer using ONLY the LIVE CRM DATA and KNOWLEDGE BASE DOCS below. If the data does not contain the answer, say so plainly and mention which document or integration is missing. Be concise; use ₹ for money.\nLIVE CRM DATA: " +
+        JSON.stringify(ctx) +
+        kbBlock,
+    },
+    ...(Array.isArray(history) ? history.slice(-8) : []),
+    { role: "user", content: message },
+  ];
+  const sources = kbHits.map((k) => ({ id: k.documentId, title: k.title, category: k.category, score: k.score }));
+  return { msgs, sources };
+}
+
 enc.post("/chat", wrap(async (req, res) => {
   const t = req.user.tid;
   if (!isManager(req.user)) throw bad("Naume Bot is available to managers and admins", 403);
   const message = String(req.body?.message || "").trim();
   if (!message) throw bad("Message is required");
 
-  const [ctx, kbHits] = await Promise.all([
-    retrieveLiveCrmContext(t, req.user, message),
-    retrieveKnowledgeBase(t, message, 5),
-  ]);
+  const { msgs, sources } = await buildNaumeBotMessages(t, req.user, message, req.body.history);
+  const text = await ai(t, msgs, { max: 500, tier: "fast" });
+  res.json({ reply: text, sources });
+}));
 
-  const kbBlock = kbHits.length
-    ? "\nKNOWLEDGE BASE DOCS:\n" + kbHits.map((k, idx) => `[KB-${idx + 1}: ${k.title} (${k.category})] ${k.snippet}`).join("\n")
-    : "";
+enc.post("/chat/stream", wrap(async (req, res) => {
+  const t = req.user.tid;
+  if (!isManager(req.user)) throw bad("Naume Bot is available to managers and admins", 403);
+  const message = String(req.body?.message || "").trim();
+  if (!message) throw bad("Message is required");
 
-  const history = (req.body.history || []).slice(-8);
-  const text = await ai(
-    t,
-    [
-      {
-        role: "system",
-        content:
-          "You are Naume Bot, the AI assistant inside Naume CRM. Answer using ONLY the LIVE CRM DATA and KNOWLEDGE BASE DOCS below. If the data does not contain the answer, say so plainly and mention which document or integration is missing. Be concise; use ₹ for money.\nLIVE CRM DATA: " +
-          JSON.stringify(ctx) +
-          kbBlock,
-      },
-      ...history,
-      { role: "user", content: message },
-    ],
-    { max: 800 }
-  );
+  const { msgs, sources } = await buildNaumeBotMessages(t, req.user, message, req.body.history);
+  const { aiStream } = await import("../integrations/ai.js");
 
-  res.json({
-    reply: text,
-    sources: kbHits.map((k) => ({ id: k.documentId, title: k.title, category: k.category, score: k.score })),
-  });
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  const sendEvent = (event, data) => {
+    if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  const ac = new AbortController();
+  req.on("close", () => ac.abort());
+  sendEvent("sources", sources);
+
+  try {
+    const reply = await aiStream(t, msgs, {
+      max: 500,
+      tier: "fast",
+      signal: ac.signal,
+      timeoutMs: 20_000,
+      onDelta: (delta) => sendEvent("delta", { delta }),
+    });
+    sendEvent("done", { reply, sources });
+  } catch (e) {
+    if (!ac.signal.aborted) {
+      sendEvent("error", { error: e?.message || "AI request failed", status: e?.status || 502 });
+    }
+  } finally {
+    if (!res.writableEnded) res.end();
+  }
 }));

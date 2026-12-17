@@ -67,7 +67,7 @@ export const Kpi = ({
   icon,
   iconClass = "bg-subtle text-foreground",
   cardHoverClass = "",
-  arrowHoverClass = "group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white dark:group-hover:border-white dark:group-hover:bg-white dark:group-hover:text-zinc-950",
+  arrowHoverClass = "group-hover:border-primary group-hover:bg-primary group-hover:text-primary-fg",
   dark,
   arrow = false,
   idx = 0,
@@ -226,11 +226,11 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
           {l}
         </button>
       ))}
-      <div className="flex w-full items-center gap-1.5 sm:w-auto">
+      <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
         <input
           type="date"
           value={from}
-          className="input flex-1 sm:!w-36 sm:flex-none"
+          className="input min-w-0 flex-1 !px-2 text-xs sm:!w-36 sm:flex-none sm:!px-3"
           onChange={(e) => {
             const v = e.target.value;
             setFrom(v);
@@ -238,11 +238,11 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
           }}
           aria-label="From"
         />
-        <span className="text-muted">→</span>
+        <span className="shrink-0 text-muted">→</span>
         <input
           type="date"
           value={to}
-          className="input flex-1 sm:!w-36 sm:flex-none"
+          className="input min-w-0 flex-1 !px-2 text-xs sm:!w-36 sm:flex-none sm:!px-3"
           onChange={(e) => {
             const v = e.target.value;
             setTo(v);
@@ -257,7 +257,7 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
 
 export const rq = (r: string) => (r.startsWith("from=") ? r : "range=" + r);
 
-export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols: string[]; rows: ReactNode[][]; empty?: string; onRow?: (i: number) => void }) {
+export function Table({ cols, rows, empty = "Nothing here yet.", onRow, loading = false }: { cols: string[]; rows: ReactNode[][]; empty?: string; onRow?: (i: number) => void; loading?: boolean }) {
   return (
     <div className="bento animate-bento-reveal w-full overflow-hidden">
       {/* Desktop / Tablet: responsive wrapped table fitting 100% of container without horizontal scroll */}
@@ -266,18 +266,27 @@ export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols
           <tr>{cols.map((c, idx) => <th key={`${c}-${idx}`} className="th">{c}</th>)}</tr>
         </thead>
         <tbody>
-          {rows.map((r, i) => (
-            <tr
-              key={i}
-              onClick={() => onRow?.(i)}
-              className={`transition-colors duration-150 ${onRow ? "cursor-pointer hover:bg-subtle/90" : "hover:bg-subtle/40"}`}
-            >
-              {r.map((c, j) => <td key={j} className="td">{c}</td>)}
-            </tr>
-          ))}
+          {loading && !rows.length
+            ? Array.from({ length: 6 }).map((_, i) => (
+                <tr key={`sk-${i}`} className="border-b border-border/40">
+                  {cols.map((c, j) => (
+                    <td key={c + j} className="td">
+                      <div className="h-4 w-24 animate-pulse rounded bg-subtle/80" />
+                    </td>
+                  ))}
+                </tr>
+              ))
+            : rows.map((r, i) => (
+                <tr
+                  key={i}
+                  onClick={() => onRow?.(i)}
+                  className={`transition-colors duration-150 ${onRow ? "cursor-pointer hover:bg-subtle/90" : "hover:bg-subtle/40"}`}
+                >
+                  {r.map((c, j) => <td key={j} className="td">{c}</td>)}
+                </tr>
+              ))}
         </tbody>
       </table>
-
       {/* Mobile: stacked card rows so zero horizontal scroll ever occurs */}
       <div className="divide-y divide-border md:hidden">
         {rows.map((r, i) => (
@@ -296,7 +305,7 @@ export function Table({ cols, rows, empty = "Nothing here yet.", onRow }: { cols
         ))}
       </div>
 
-      {!rows.length && <Empty text={empty} />}
+      {!loading && !rows.length && <Empty text={empty} />}
     </div>
   );
 }

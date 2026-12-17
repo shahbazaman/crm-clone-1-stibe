@@ -23,6 +23,14 @@ app.use((_req, res, next) => {
   next();
 });
 
+function redactLogPath(p) {
+  return String(p || "/")
+    .split("?")[0]
+    .replace(/\/reset\/[^/]+/g, "/reset/[redacted]")
+    .replace(/\/\+?\d{7,15}(?=\/|$)/g, "/[redacted-phone]")
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[redacted-email]");
+}
+
 app.use((req, res, next) => {
   const startNs = process.hrtime.bigint();
   const reqId = String(req.headers["x-request-id"] || crypto.randomUUID());
@@ -34,7 +42,18 @@ app.use((req, res, next) => {
     if (process.env.NODE_ENV === "test" && process.env.LOG_HTTP !== "true") return;
     const ms = Number(process.hrtime.bigint() - startNs) / 1e6;
     const bytes = Number(res.getHeader("content-length") || 0);
-    console.log(JSON.stringify({ ts: new Date().toISOString(), type: "http", reqId, method: req.method, path: cleanPath, status: res.statusCode, ms: Math.round(ms * 10) / 10, bytes }));
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        type: "http",
+        requestId: reqId,
+        method: req.method,
+        path: redactLogPath(cleanPath),
+        status: res.statusCode,
+        ms: Math.round(ms * 10) / 10,
+        bytes,
+      })
+    );
   });
   next();
 });
@@ -43,6 +62,7 @@ app.use(
     threshold: 1024,
     filter: (req, res) => {
       if (req.headers["x-no-compression"]) return false;
+      if (req.path.endsWith("/stream") || String(res.getHeader("Content-Type") || "").includes("text/event-stream")) return false;
       return compression.filter(req, res);
     },
   })

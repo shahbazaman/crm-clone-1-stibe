@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { GripVertical, LayoutGrid, Columns3, Plus, Search } from "lucide-react";
 import { PageHeader, Loading, ErrorBox } from "@/components/ui";
 import { useApi, api } from "@/lib/api";
 import { playSound } from "@/lib/sound";
-import AddLead from "@/components/AddLead";
-import LeadDetailsDrawer from "@/components/LeadDetailsDrawer";
+const AddLead = dynamic(() => import("@/components/AddLead"), { ssr: false });
+const LeadDetailsDrawer = dynamic(() => import("@/components/LeadDetailsDrawer"), { ssr: false });
 
 type DragPayload =
   | { kind: "lead"; id: string; fromSlug: string }

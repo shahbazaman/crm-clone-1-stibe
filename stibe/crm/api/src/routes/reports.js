@@ -1,7 +1,7 @@
 import { Router } from "express"; import { q, one, rows, wrap, range, toCsv } from "../util.js"; import { need } from "../auth.js"; import { cacheWrap } from "../redis.js";
 const r = Router();
 r.get("/pulse", wrap(async (req, res) => { const [a, b] = range(req); const t = req.user.tid;
-  const data = await cacheWrap(t, `rep:pulse:${a.toISOString()}:${b.toISOString()}`, 25, async () => {
+  const data = await cacheWrap(t, `rep:pulse:${a.toISOString()}:${b.toISOString()}`, 45, async () => {
     const leads = await one(`SELECT count(*) FILTER (WHERE l.created_at>=$2 AND l.created_at<$3)::int new_leads, count(*) FILTER (WHERE s.is_won AND l.converted_at>=$2 AND l.converted_at<$3)::int won, count(*) FILTER (WHERE s.is_lost AND l.updated_at>=$2 AND l.updated_at<$3)::int lost, count(*) FILTER (WHERE NOT s.is_won AND NOT s.is_lost)::int active FROM leads l LEFT JOIN pipeline_stages s ON s.tenant_id=l.tenant_id AND s.slug=l.stage WHERE l.tenant_id=$1 AND l.deleted_at IS NULL`, [t, a, b]);
     const calls = await one("SELECT count(*)::int total, count(*) FILTER (WHERE outcome='connected')::int connected, COALESCE(sum(duration_sec),0)::int talk FROM exotel_call_logs WHERE tenant_id=$1 AND started_at>=$2 AND started_at<$3", [t, a, b]);
     const wa = await one("SELECT count(*) FILTER (WHERE direction='in')::int received, count(*) FILTER (WHERE direction='out')::int sent FROM whatsapp_messages WHERE tenant_id=$1 AND created_at>=$2 AND created_at<$3", [t, a, b]);
@@ -11,9 +11,9 @@ r.get("/pulse", wrap(async (req, res) => { const [a, b] = range(req); const t = 
   }, req.query.nocache === "1");
   res.json(data); }));
 r.get("/agent-analysis", need("admin", "sub_admin", "manager"), wrap(async (req, res) => { const [a, b] = range(req);
-  res.json(await cacheWrap(req.user.tid, `rep:agent:${a.toISOString()}:${b.toISOString()}`, 25, () => rows(`SELECT u.id,u.full_name,u.email, round(avg(p.score))::int score, count(p.id)::int analyzed, round(avg(p.conversion_pct))::int avg_conversion, round(100.0*count(*) FILTER (WHERE p.sentiment='positive')/NULLIF(count(p.id),0))::int positive_pct FROM users u LEFT JOIN agent_call_performance p ON p.agent_id=u.id AND p.created_at>=$2 AND p.created_at<$3 WHERE u.tenant_id=$1 AND u.role IN ('agent','manager') GROUP BY u.id ORDER BY score DESC NULLS LAST`, [req.user.tid, a, b]), req.query.nocache === "1")); }));
+  res.json(await cacheWrap(req.user.tid, `rep:agent:${a.toISOString()}:${b.toISOString()}`, 45, () => rows(`SELECT u.id,u.full_name,u.email, round(avg(p.score))::int score, count(p.id)::int analyzed, round(avg(p.conversion_pct))::int avg_conversion, round(100.0*count(*) FILTER (WHERE p.sentiment='positive')/NULLIF(count(p.id),0))::int positive_pct FROM users u LEFT JOIN agent_call_performance p ON p.agent_id=u.id AND p.created_at>=$2 AND p.created_at<$3 WHERE u.tenant_id=$1 AND u.role IN ('agent','manager') GROUP BY u.id ORDER BY score DESC NULLS LAST`, [req.user.tid, a, b]), req.query.nocache === "1")); }));
 r.get("/team", need("admin", "sub_admin", "manager"), wrap(async (req, res) => { const [a, b] = range(req);
-  res.json(await cacheWrap(req.user.tid, `rep:team:${a.toISOString()}:${b.toISOString()}`, 25, () => rows(`SELECT u.id,u.full_name,u.role,
+  res.json(await cacheWrap(req.user.tid, `rep:team:${a.toISOString()}:${b.toISOString()}`, 45, () => rows(`SELECT u.id,u.full_name,u.role,
     (SELECT count(*)::int FROM leads l WHERE l.assigned_to=u.id AND l.deleted_at IS NULL) leads,
     (SELECT count(*)::int FROM leads l JOIN pipeline_stages s ON s.tenant_id=l.tenant_id AND s.slug=l.stage WHERE l.assigned_to=u.id AND s.is_won AND l.converted_at>=$2 AND l.converted_at<$3) won,
     (SELECT count(*)::int FROM exotel_call_logs c WHERE c.agent_id=u.id AND c.started_at>=$2 AND c.started_at<$3) calls,

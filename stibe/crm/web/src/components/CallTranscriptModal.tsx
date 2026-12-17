@@ -355,10 +355,10 @@ export default function CallTranscriptModal({
         <div className="space-y-4 text-sm">
           {/* Score Breakdown Cards (Professional / Happiness / Service) */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-2xl border border-border bg-zinc-950 p-3 text-white dark:bg-zinc-900">
-              <div className="text-[11px] font-medium text-zinc-400">Overall Score</div>
+            <div className="rounded-2xl border border-border bg-primary p-3 text-primary-fg">
+              <div className="text-[11px] font-medium opacity-75">Overall Score</div>
               <div className="mt-1 text-2xl font-extrabold tabular-nums">{analysis.score ?? "—"}</div>
-              <div className="mt-0.5 text-[11px] capitalize text-zinc-300">{analysis.sentiment || "pending"}</div>
+              <div className="mt-0.5 text-[11px] capitalize opacity-85">{analysis.sentiment || "pending"}</div>
             </div>
             <div className="rounded-2xl border border-border bg-card p-3">
               <div className="text-2xl font-extrabold tabular-nums text-foreground">{prof ?? "—"}</div>
@@ -490,9 +490,9 @@ export default function CallTranscriptModal({
           <div className="rounded-2xl border border-[#E5DACB] bg-[#FAF5ED] p-4 text-zinc-900 dark:border-zinc-800 dark:bg-[#191614] dark:text-zinc-100">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <FileText size={16} className="text-[#7B392D] dark:text-[#EBDECD]" />
+                <FileText size={16} className="text-brand" />
                 <span className="text-base font-bold">Transcript</span>
-                <span className="rounded-full border border-[#DFC7B8] bg-[#F3E7DD] px-2.5 py-0.5 text-[11px] font-semibold text-[#7B392D] dark:border-zinc-700 dark:bg-zinc-800 dark:text-[#EBDECD]">
+                <span className="rounded-full border border-brand/25 bg-brand/10 px-2.5 py-0.5 text-[11px] font-semibold text-brand">
                   {detectedLabel}
                 </span>
               </div>
@@ -501,7 +501,7 @@ export default function CallTranscriptModal({
                   type="checkbox"
                   checked={syncPlay}
                   onChange={(e) => setSyncPlay(e.target.checked)}
-                  className="accent-[#7B392D]"
+                  className="accent-brand"
                 />
                 <span>Sync</span>
               </label>
@@ -591,7 +591,7 @@ export default function CallTranscriptModal({
             {/* Translate Bar */}
             <div className="mt-2.5 flex flex-wrap items-center gap-2 border-b border-[#E7DAC8] pb-3 dark:border-zinc-800">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Languages size={13} className="text-[#7B392D] dark:text-[#EBDECD]" />
+                <Languages size={13} className="text-brand" />
                 <select
                   value={targetLang}
                   onChange={(e) => setTargetLang(e.target.value)}
@@ -608,7 +608,7 @@ export default function CallTranscriptModal({
                   type="button"
                   disabled={busyTr || !turns.length}
                   onClick={runTranslate}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-[#7B392D] px-3 text-xs font-semibold text-white hover:bg-[#6A281E] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-brand px-3 text-xs font-semibold text-brand-fg hover:bg-brand2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Sparkles size={11} />
                   <span>{busyTr ? "Translating…" : "Translate"}</span>
@@ -623,7 +623,7 @@ export default function CallTranscriptModal({
                       type="button"
                       onClick={() => setViewMode(m)}
                       className={`cursor-pointer rounded-full px-2.5 py-0.5 capitalize ${
-                        viewMode === m ? "bg-[#7B392D] text-white" : "text-zinc-600 dark:text-zinc-300"
+                        viewMode === m ? "bg-brand text-brand-fg" : "text-muted hover:text-foreground"
                       }`}
                     >
                       {m}

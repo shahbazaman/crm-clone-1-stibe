@@ -20,6 +20,7 @@ import {
   isTransientError,
 } from "../src/intelligence.js";
 import { createUploadPresignedUrl } from "../src/storage.js";
+import { cacheWrap, invalidateTenantCache } from "../src/redis.js";
 const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
 const call = async (m, p, b, raw) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j }; };
@@ -417,4 +418,93 @@ await call("PUT", A + "/settings/channels", { show_instagram: true });
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
 r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);
+
+// Cache tenant-isolation, invalidation, keyset cursor pagination & set-based scoring
+tok = savedTok;
+let cHitsA = 0, cHitsB = 0;
+const cvA1 = await cacheWrap(impTenantId, "unit:same-suffix", 60, async () => { cHitsA++; return { tenant: "A" }; });
+const cvB1 = await cacheWrap(suspendedTenantId, "unit:same-suffix", 60, async () => { cHitsB++; return { tenant: "B" }; });
+const cvA2 = await cacheWrap(impTenantId, "unit:same-suffix", 60, async () => { cHitsA++; return { tenant: "A2" }; });
+ok("cacheWrap isolates tenants for identical suffix", cvA1.tenant === "A" && cvB1.tenant === "B" && cvA2.tenant === "A" && cHitsA === 1 && cHitsB === 1, { cvA1, cvB1, cHitsA, cHitsB });
+await invalidateTenantCache(impTenantId);
+const cvA3 = await cacheWrap(impTenantId, "unit:same-suffix", 60, async () => { cHitsA++; return { tenant: "A-fresh" }; });
+const cvB2 = await cacheWrap(suspendedTenantId, "unit:same-suffix", 60, async () => { cHitsB++; return { tenant: "B2" }; });
+ok("invalidateTenantCache clears only target tenant", cvA3.tenant === "A-fresh" && cvB2.tenant === "B" && cHitsA === 2 && cHitsB === 1, { cvA3, cvB2, cHitsA, cHitsB });
+
+const curP1 = await call("GET", A + "/leads?limit=1");
+const curP2 = curP1.j?.nextCursor ? await call("GET", A + `/leads?limit=1&cursor=${encodeURIComponent(curP1.j.nextCursor)}`) : null;
+ok("leads keyset cursor pagination returns distinct next row without OFFSET", curP1.s === 200 && Boolean(curP1.j.nextCursor) && curP2?.s === 200 && curP2.j.data?.length === 1 && curP2.j.data[0].id !== curP1.j.data[0].id && curP2.j.total === null, { p1: curP1.j?.data?.[0]?.id, p2: curP2?.j?.data?.[0]?.id });
+
+// Duplicate-timestamp keyset tiebreaker test + counselor vs admin role-scoped cache test
+const dupTsA = (await call("POST", A + "/leads", { name: "Tie A", phone: "+919876508801" })).j?.id;
+const dupTsB = (await call("POST", A + "/leads", { name: "Tie B", phone: "+919876508802" })).j?.id;
+await pool.query("UPDATE leads SET created_at='2030-01-01T00:00:00Z' WHERE id=ANY($1::uuid[]) AND tenant_id=$2", [[dupTsA, dupTsB], impTenantId]);
+const tieP1 = await call("GET", A + "/leads?limit=1&sort=created_desc");
+const tieP2 = tieP1.j?.nextCursor ? await call("GET", A + `/leads?limit=1&sort=created_desc&cursor=${encodeURIComponent(tieP1.j.nextCursor)}`) : null;
+ok("keyset tiebreaker separates identical created_at rows", tieP1.s === 200 && tieP2?.s === 200 && tieP1.j.data?.[0]?.id && tieP2.j.data?.[0]?.id && tieP1.j.data[0].id !== tieP2.j.data[0].id, { id1: tieP1.j?.data?.[0]?.id, id2: tieP2?.j?.data?.[0]?.id });
+
+const agentEmail = `agent-${Date.now()}@t.test`;
+const createdAgent = (await call("POST", A + "/team", { full_name: "Test Counselor", email: agentEmail, password: "Passw0rd12!", role: "agent" })).j;
+await call("PATCH", A + `/leads/${dupTsA}`, { assigned_to: createdAgent.id });
+const agentLogin = (await call("POST", A + "/auth/login", { email: agentEmail, password: "Passw0rd12!" })).j;
+await invalidateTenantCache(impTenantId);
+const adminOv = await call("GET", A + "/dashboards/overview?range=all");
+tok = agentLogin.token;
+const agentOv = await call("GET", A + "/dashboards/overview?range=all");
+tok = savedTok;
+ok("overview cache isolates admin vs counselor scope", adminOv.s === 200 && agentOv.s === 200 && adminOv.j.open_pipeline > agentOv.j.open_pipeline && agentOv.j.open_pipeline === 1, { adminOpen: adminOv.j?.open_pipeline, agentOpen: agentOv.j?.open_pipeline });
+
+r = await call("POST", A + "/leads/recompute-scores");
+ok("set-based recomputeAllScores succeeds", r.s === 200 && r.j.ok === true && r.j.updated >= 1, r.j);
+
+const audImp = await call("POST", A + "/promotions/audience/import", { rows: [{ full_name: "Batch One", whatsapp: "+919876501111" }, { full_name: "Batch Two", email: "b2@acme.test" }] });
+ok("batched audience import inserts chunk", audImp.s === 200 && audImp.j.imported === 2, audImp.j);
+
+const sseRes = await fetch(base + A + "/ai/chat/stream", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok },
+  body: JSON.stringify({ message: "hi" }),
+});
+const sseBody = await sseRes.text();
+ok("ai/chat/stream returns text/event-stream", sseRes.status === 200 && (sseRes.headers.get("content-type") || "").includes("text/event-stream") && sseBody.includes("event: sources"), { s: sseRes.status, sseBody: sseBody.slice(0, 120) });
+
+// UI preferences persistence & validation
+r = await call("GET", A + "/me");
+ok("/me includes ui_prefs object", r.s === 200 && r.j.ui_prefs && typeof r.j.ui_prefs === "object", r.j);
+r = await call("PATCH", A + "/me/preferences", { theme: "invalid_theme" });
+ok("/me/preferences rejects invalid theme → 400", r.s === 400, r.j);
+r = await call("PATCH", A + "/me/preferences", { theme: "sapphire", mode: "dark", chartModes: { c1: "bar3d" } });
+ok("/me/preferences saves theme & chartModes", r.s === 200 && r.j.ui_prefs?.theme === "sapphire" && r.j.ui_prefs?.mode === "dark" && r.j.ui_prefs?.chartModes?.c1 === "bar3d", r.j);
+r = await call("PATCH", A + "/me/preferences", { chartModes: { c2: "dot" } });
+ok("/me/preferences deep-merges chartModes", r.s === 200 && r.j.ui_prefs?.theme === "sapphire" && r.j.ui_prefs?.chartModes?.c1 === "bar3d" && r.j.ui_prefs?.chartModes?.c2 === "dot", r.j);
+
+// Reminders weekly strip, day filter, reschedule permissions & audit
+const istNow = new Date(Date.now() + 5.5 * 3600e3);
+const pad2 = (x) => String(x).padStart(2, "0");
+const todayYmd = `${istNow.getUTCFullYear()}-${pad2(istNow.getUTCMonth() + 1)}-${pad2(istNow.getUTCDate())}`;
+const isoDow = (istNow.getUTCDay() + 6) % 7;
+const monIst = new Date(istNow.getTime() - isoDow * 86400e3);
+const weekMonYmd = `${monIst.getUTCFullYear()}-${pad2(monIst.getUTCMonth() + 1)}-${pad2(monIst.getUTCDate())}`;
+const nextDayIst = new Date(istNow.getTime() + 86400e3);
+const tomorrowYmd = `${nextDayIst.getUTCFullYear()}-${pad2(nextDayIst.getUTCMonth() + 1)}-${pad2(nextDayIst.getUTCDate())}`;
+
+const remAdmin = (await call("POST", A + "/reminders", { title: "Admin Call Task", due_at: `${todayYmd}T10:30:00+05:30` })).j;
+const remAgent = (await call("POST", A + "/reminders", { title: "Agent Followup Task", due_at: `${todayYmd}T11:30:00+05:30`, assigned_to: createdAgent.id })).j;
+await call("PATCH", A + `/reminders/${remAdmin.id}`, { action: "complete" });
+
+const wkAdmin = await call("GET", A + `/reminders/week?start=${weekMonYmd}&team=1&nocache=1`);
+ok("/reminders/week returns 7 days + team strips", wkAdmin.s === 200 && Array.isArray(wkAdmin.j.days) && wkAdmin.j.days.length === 7 && wkAdmin.j.total >= 2 && wkAdmin.j.completed >= 1 && Array.isArray(wkAdmin.j.team) && wkAdmin.j.team.some((tm) => tm.user_id === createdAgent.id), wkAdmin.j);
+
+const dayFilt = await call("GET", A + `/reminders?day=${todayYmd}`);
+ok("/reminders?day filters matching IST date", dayFilt.s === 200 && dayFilt.j.data?.some((d) => d.id === remAdmin.id), dayFilt.j);
+
+tok = agentLogin.token;
+const agDeny = await call("PATCH", A + `/reminders/${remAdmin.id}`, { due_at: `${tomorrowYmd}T10:30:00+05:30` });
+ok("counselor cannot reschedule admin reminder → 403", agDeny.s === 403, agDeny.j);
+const agResched = await call("PATCH", A + `/reminders/${remAgent.id}`, { due_at: `${tomorrowYmd}T11:30:00+05:30` });
+ok("counselor reschedules own reminder preserving ISO time → 200", agResched.s === 200 && Boolean(agResched.j.due_at), agResched.j);
+tok = savedTok;
+const reschedAud = await pool.query("SELECT action FROM audit_log WHERE tenant_id=$1 AND action='reminder.reschedule' AND entity_id=$2", [impTenantId, remAgent.id]);
+ok("reminder reschedule records audit_log row", reschedAud.rows.length >= 1, reschedAud.rows);
+
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

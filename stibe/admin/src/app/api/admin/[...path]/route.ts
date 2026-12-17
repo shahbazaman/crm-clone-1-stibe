@@ -59,6 +59,34 @@ async function handle(req: NextRequest, path: string[]) {
     case "audit": { const p: any[] = []; let w = "TRUE"; if (sp.get("q")) { p.push(`%${sp.get("q")}%`); w = `(action ILIKE $1 OR entity ILIKE $1 OR user_name ILIKE $1)`; } return J(await rows(`SELECT a.*, t.company_name FROM audit_log a LEFT JOIN tenants t ON t.id=a.tenant_id WHERE ${w} ORDER BY a.created_at DESC LIMIT 500`, p)); }
     case "database": { if (b === "overview") return J({ size: (await one("SELECT pg_size_pretty(pg_database_size(current_database())) s")).s, version: (await one("SHOW server_version")).server_version, connections: await one("SELECT count(*)::int total, count(*) FILTER (WHERE state='active')::int active FROM pg_stat_activity WHERE datname=current_database()"), tables: await rows("SELECT relname name, n_live_tup::int rows, pg_size_pretty(pg_total_relation_size(relid)) size, pg_total_relation_size(relid)::float bytes, last_autovacuum, last_autoanalyze FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC") });
       if (b === "queries") return J(await rows("SELECT pid, state, now()-query_start AS running_for, left(query,300) query FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state<>'idle' ORDER BY query_start LIMIT 50"));
+      if (b === "slow-queries") {
+        const ext = await one("SELECT extname FROM pg_extension WHERE extname='pg_stat_statements'");
+        if (!ext) {
+          return J({
+            enabled: false,
+            queries: [],
+            message: "Enable pg_stat_statements in Neon SQL Editor: CREATE EXTENSION IF NOT EXISTS pg_stat_statements;",
+          });
+        }
+        try {
+          const queries = await rows(
+            `SELECT calls::bigint::int AS calls,
+                    round(total_exec_time::numeric, 2)::float AS total_ms,
+                    round(mean_exec_time::numeric, 2)::float AS mean_ms,
+                    round(max_exec_time::numeric, 2)::float AS max_ms,
+                    rows::bigint::int AS rows,
+                    left(query, 400) AS query
+             FROM pg_stat_statements
+             WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+               AND query NOT ILIKE '%pg_stat_statements%'
+             ORDER BY mean_exec_time DESC
+             LIMIT 25`
+          );
+          return J({ enabled: true, queries });
+        } catch (e: any) {
+          return J({ enabled: false, queries: [], message: e?.message || "pg_stat_statements unavailable" });
+        }
+      }
       if (b === "indexes") return J(await rows("SELECT s.relname tbl, s.indexrelname name, pg_size_pretty(pg_relation_size(s.indexrelid)) size, s.idx_scan::int scans, i.indexdef FROM pg_stat_user_indexes s JOIN pg_indexes i ON i.indexname=s.indexrelname AND i.schemaname=s.schemaname ORDER BY s.idx_scan, pg_relation_size(s.indexrelid) DESC LIMIT 200"));
       if (b === "maintenance" && method === "POST") { const known = (await rows("SELECT relname FROM pg_stat_user_tables")).map((r) => r.relname); const t = body.table; if (t && !known.includes(t)) return fail("Unknown table"); const op = body.op; if (!["vacuum", "analyze", "reindex"].includes(op)) return fail("Unknown operation"); const ident = t ? `"${t}"` : ""; await q(op === "reindex" ? `REINDEX TABLE ${ident || "leads"}` : `${op === "vacuum" ? "VACUUM (ANALYZE)" : "ANALYZE"} ${ident}`); await log(admin, "DB Maintenance", "database", t || "all", { op }); return J({ ok: true }); } break; }
     case "settings": { const key = b; if (!["integrations", "ai", "smtp", "razorpay", "meta", "cloudflare", "google"].includes(key)) return fail("Unknown settings group", 404);

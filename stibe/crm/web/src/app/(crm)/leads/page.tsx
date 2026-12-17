@@ -22,9 +22,9 @@ import {
 } from "lucide-react";
 import { PageHeader, Modal, Field, Table, Pager, ErrorBox, Tabs, PasswordInput } from "@/components/ui";
 import { useApi, api, download, SOURCE_LABEL, ago } from "@/lib/api";
-import AddLead from "@/components/AddLead";
 import FilterBuilder, { ColumnFilterRow, FilterColumnOption } from "@/components/FilterBuilder";
 
+const AddLead = dynamic(() => import("@/components/AddLead"), { ssr: false });
 const LeadDetailsDrawer = dynamic(() => import("@/components/LeadDetailsDrawer"), { ssr: false });
 
 const AV_COLS = ["#15803d", "#b45309", "#1d4ed8", "#7B392D", "#0f766e", "#6d28d9"];
@@ -101,23 +101,29 @@ function Leads() {
     const t = setTimeout(() => setDebouncedQs(qs), 250);
     return () => clearTimeout(t);
   }, [qs]);
-
   const [assigned, setAssigned] = useState(sp.get("assigned") || "");
   const [priority, setPriority] = useState("");
-
   const activeColFilters = colFilters.filter((f) => f.op === "empty" || f.op === "not_empty" || f.value.trim() !== "");
+  const activeFiltersJson = activeColFilters.length ? JSON.stringify(activeColFilters) : "";
+  const filterSig = `${src}|${stage}|${debouncedQs}|${sort}|${assigned}|${priority}|${selCategory}|${selSubCategory}|${activeFiltersJson}`;
+  const [cursorState, setCursorState] = useState<{ sig: string; list: string[] }>({ sig: filterSig, list: [""] });
+  const [knownTotal, setKnownTotal] = useState(0);
+  const activeCursors = cursorState.sig === filterSig ? cursorState.list : [""];
+  const activePage = cursorState.sig === filterSig ? page : 0;
+  const useCursor = sort === "created_desc" && activePage > 0 && Boolean(activeCursors[activePage]);
 
   const query = new URLSearchParams({
     sort,
-    page: String(page),
+    page: useCursor ? "0" : String(activePage),
     limit: "25",
+    ...(useCursor ? { cursor: activeCursors[activePage] } : {}),
     ...(debouncedQs && { q: debouncedQs }),
     ...(stage && { stage }),
     ...(assigned && { assigned }),
     ...(priority && { priority }),
     ...(selCategory && { category: selCategory }),
     ...(selSubCategory && { sub_category: selSubCategory }),
-    ...(activeColFilters.length && { filters: JSON.stringify(activeColFilters) }),
+    ...(activeFiltersJson && { filters: activeFiltersJson }),
     ...(src === "routed" ? { tab: "routed" } : src !== "all" ? { source: src } : {}),
   }).toString();
 
@@ -134,7 +140,20 @@ function Leads() {
 
   useEffect(() => {
     setPage(0);
-  }, [src, stage, debouncedQs, sort, assigned, priority, selCategory, selSubCategory, colFilters]);
+    setCursorState({ sig: filterSig, list: [""] });
+  }, [filterSig]);
+
+  useEffect(() => {
+    if (typeof leads.data?.total === "number") setKnownTotal(leads.data.total);
+    if (leads.data?.nextCursor) {
+      setCursorState((prev) => {
+        const list = prev.sig === filterSig ? [...prev.list] : [""];
+        if (list[activePage + 1] === leads.data.nextCursor) return prev.sig === filterSig ? prev : { sig: filterSig, list };
+        list[activePage + 1] = leads.data.nextCursor;
+        return { sig: filterSig, list };
+      });
+    }
+  }, [leads.data, activePage, filterSig]);
 
   const tabs = [
     { id: "all", label: `All ${counts.data?.total ?? ""}` },
@@ -539,6 +558,7 @@ function Leads() {
           </div>
 
           <Table
+            loading={leads.loading}
             cols={["Created", "Lead", "Stage", "Score", "Age", "Source", "Campaign", "Priority", "Assigned", "Activity"]}
             empty="No leads match. Add a lead, import a CSV, or connect Meta / WhatsApp / Instagram to start receiving them."
             onRow={(i) => router.push("/leads?lead=" + leads.data.data[i].id)}
@@ -646,7 +666,7 @@ function Leads() {
               <span key="la" className="text-xs text-muted">{ago(l.last_activity_at)}</span>,
             ])}
           />
-          <Pager page={page} total={leads.data?.total || 0} per={25} set={setPage} />
+          <Pager page={page} total={leads.data?.total ?? knownTotal} per={25} set={setPage} />
         </>
       )}
 
@@ -831,7 +851,14 @@ function Leads() {
 
 export default function Page() {
   return (
-    <Suspense>
+    <Suspense
+      fallback={
+        <>
+          <PageHeader title="Leads" sub="Loading leads…" />
+          <div className="bento h-80 animate-pulse p-5" />
+        </>
+      }
+    >
       <Leads />
     </Suspense>
   );

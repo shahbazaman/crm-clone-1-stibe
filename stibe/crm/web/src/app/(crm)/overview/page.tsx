@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CSSProperties, useState } from "react";
 import {
   Shield, Plus, Users, ArrowUpRight, ArrowRight, UserPlus, Kanban,
@@ -9,6 +10,7 @@ import {
 import { Kpi, RangeBar, rq, Loading, ErrorBox } from "@/components/ui";
 import { useApi, inr, dur, SOURCE_LABEL } from "@/lib/api";
 import AddLead from "@/components/AddLead";
+import WeekProgressStrip from "@/components/WeekProgressStrip";
 
 const SOURCE_COLORS = ["#2563eb", "#d97706", "#d97706", "#ea580c", "#16a34a", "#0d9488", "#7B392D", "#52525b"];
 const AVATAR_COLORS = ["#047857", "#15803d", "#3f3f46", "#b45309", "#1d4ed8", "#7B392D"];
@@ -23,7 +25,8 @@ const initials = (name?: string) =>
     .toUpperCase();
 
 export default function Overview() {
-  const [range, setRange] = useState("today");
+  const router = useRouter();
+  const [range, setRange] = useState("30d");
   const [nl, setNl] = useState(false);
   const { data: d, error, loading, reload } = useApi<any>("/dashboards/overview?" + rq(range));
   const me = useApi<any>("/me");
@@ -59,7 +62,7 @@ export default function Overview() {
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {u?.role && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-950 px-2.5 py-0.5 text-[11px] font-bold capitalize text-white dark:bg-white dark:text-zinc-950">
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-bold capitalize text-primary-fg">
                   <Shield size={11} />
                   {u.role.replace("_", " ")}
                 </span>
@@ -94,7 +97,7 @@ export default function Overview() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-subtle p-1">
-            <span className="rounded-full bg-zinc-950 px-3.5 py-1 text-xs font-bold text-white shadow-xs dark:bg-white dark:text-zinc-950">
+            <span className="rounded-full bg-primary px-3.5 py-1 text-xs font-bold text-primary-fg shadow-xs">
               Overview
             </span>
             <Link href="/sales-dashboard" className="rounded-full px-3.5 py-1 text-xs font-semibold text-muted transition-colors hover:text-foreground">
@@ -288,6 +291,13 @@ export default function Overview() {
               All leads <ChevronRight size={14} />
             </Link>
           </div>
+          <div className="mt-4 border-t border-border pt-3">
+            <WeekProgressStrip
+              scope="me"
+              compact
+              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
+            />
+          </div>
         </section>
 
         {/* Conversion Attainment Semicircle Gauge */}
@@ -348,6 +358,13 @@ export default function Overview() {
               In Progress <b className="text-foreground tabular-nums">{openPct}%</b>
             </span>
           </div>
+          <div className="mt-4 border-t border-border pt-3">
+            <WeekProgressStrip
+              scope="me"
+              compact
+              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
+            />
+          </div>
         </section>
 
         {/* Comms Desk Dark Hero Card */}
@@ -391,6 +408,13 @@ export default function Overview() {
               <Kanban size={15} />
               Pipeline
             </Link>
+          </div>
+          <div className="mt-4 border-t border-border pt-3">
+            <WeekProgressStrip
+              scope="me"
+              compact
+              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
+            />
           </div>
         </section>
       </div>
@@ -438,7 +462,7 @@ export default function Overview() {
                 <div className="truncate text-[11px] text-muted">Scheduled for today</div>
               </div>
             </div>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-card text-foreground transition-all duration-150 group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white dark:group-hover:border-white dark:group-hover:bg-white dark:group-hover:text-zinc-950">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-card text-foreground transition-all duration-150 group-hover:border-primary group-hover:bg-primary group-hover:text-primary-fg">
               <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-out)] group-hover:rotate-45" />
             </span>
           </div>
@@ -458,7 +482,7 @@ export default function Overview() {
                 <div className="truncate text-[11px] text-muted">Past deadline</div>
               </div>
             </div>
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-card text-foreground transition-all duration-150 group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white dark:group-hover:border-white dark:group-hover:bg-white dark:group-hover:text-zinc-950">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-card text-foreground transition-all duration-150 group-hover:border-primary group-hover:bg-primary group-hover:text-primary-fg">
               <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-out)] group-hover:rotate-45" />
             </span>
           </div>
@@ -538,6 +562,13 @@ export default function Overview() {
               ))}
             </div>
           </div>
+          <div className="mt-4 border-t border-border pt-3">
+            <WeekProgressStrip
+              scope="me"
+              compact
+              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
+            />
+          </div>
         </section>
 
         {/* Tasks & Reminders */}
@@ -569,6 +600,13 @@ export default function Overview() {
                 <div className="mt-0.5 text-xs text-muted">{lbl}</div>
               </Link>
             ))}
+          </div>
+          <div className="mt-4 border-t border-border pt-3">
+            <WeekProgressStrip
+              scope="me"
+              compact
+              onSelectDay={(date) => router.push(`/reminders?day=${date}`)}
+            />
           </div>
         </section>
 
@@ -614,7 +652,7 @@ export default function Overview() {
         className="bento bento-interactive group flex items-center justify-between gap-4 px-5 py-3.5"
       >
         <div className="flex min-w-0 items-center gap-3.5">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-zinc-950 text-white dark:bg-white dark:text-zinc-950">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-primary text-primary-fg">
             <Monitor size={18} />
           </span>
           <div className="min-w-0">
@@ -636,7 +674,7 @@ export default function Overview() {
               Team Performance Leaderboard
             </h3>
             {d.topPerformer && (
-              <span className="rounded-full bg-zinc-950 px-2.5 py-0.5 text-xs font-semibold text-white dark:bg-white dark:text-zinc-950">
+              <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-fg">
                 Top: {d.topPerformer.full_name} ({d.topPerformer.won} won)
               </span>
             )}
@@ -661,7 +699,7 @@ export default function Overview() {
                 <div className="flex min-w-0 items-center gap-3">
                   <span
                     className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-extrabold tabular-nums ${
-                      idx === 0 ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950" : "bg-subtle text-muted"
+                      idx === 0 ? "bg-primary text-primary-fg" : "bg-subtle text-muted"
                     }`}
                   >
                     {idx + 1}

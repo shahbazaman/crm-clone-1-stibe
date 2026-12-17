@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, logActivity, normPhone } from "../util.js"; import { sendText, sendMedia, listTemplates } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { isR2Configured, createUploadPresignedUrl } from "../storage.js"; import { recomputeLeadScore } from "../scoring.js"; import { need } from "../auth.js";
+import { Router } from "express"; import { q, one, rows, wrap, bad, logActivity, normPhone } from "../util.js"; import { sendText, sendMedia, listTemplates } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { isR2Configured, createUploadPresignedUrl } from "../storage.js"; import { recomputeLeadScore } from "../scoring.js"; import { need } from "../auth.js"; import { invalidateTenantCache } from "../redis.js";
 const r = Router();
 r.get("/conversations", wrap(async (req, res) => { const cat = req.query.category; const p = [req.user.tid]; let w = ""; if (cat && cat !== "all") { p.push(cat); w = " AND category=$2"; } if (req.query.q) { p.push(`%${req.query.q}%`); w += ` AND (m.wa_number ILIKE $${p.length} OR l.name ILIKE $${p.length})`; }
   res.json(await rows(`SELECT DISTINCT ON (m.wa_number) m.wa_number, m.body last_body, m.created_at last_at, m.direction, m.category, l.id lead_id, l.name lead_name,
@@ -9,7 +9,7 @@ r.get("/messages/:number", wrap(async (req, res) => { const n = req.params.numbe
   res.json({ lead: await one("SELECT id,name,phone,stage FROM leads WHERE tenant_id=$1 AND regexp_replace(phone,'\\D','','g')=regexp_replace($2,'\\D','','g') AND deleted_at IS NULL LIMIT 1", [req.user.tid, n]), messages: await rows("SELECT * FROM whatsapp_messages WHERE tenant_id=$1 AND wa_number=$2 ORDER BY created_at ASC LIMIT 500", [req.user.tid, n]) }); }));
 r.post("/send", wrap(async (req, res) => { const { to, body } = req.body; if (!to || !body) throw bad("to and body required"); const id = await sendText(req.user.tid, to, body).catch(async (e) => { await q("INSERT INTO whatsapp_messages(tenant_id,wa_number,direction,body,status,error,sent_by,is_read) VALUES($1,$2,'out',$3,'failed',$4,$5,true)", [req.user.tid, to, body, e.message, req.user.uid]); throw e; });
   const lead = await one("SELECT id FROM leads WHERE tenant_id=$1 AND regexp_replace(phone,'\\D','','g')=regexp_replace($2,'\\D','','g') AND deleted_at IS NULL LIMIT 1", [req.user.tid, to]);
-  const m = await one("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,sent_by,is_read) VALUES($1,$2,$3,'out',$4,$5,$6,true) RETURNING *", [req.user.tid, lead?.id, to, body, id, req.user.uid]); if (lead) { await logActivity(req.user.tid, lead.id, req.user.uid, "whatsapp", "WhatsApp sent", body); await recomputeLeadScore(req.user.tid, lead.id); } res.json(m); }));
+  const m = await one("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,sent_by,is_read) VALUES($1,$2,$3,'out',$4,$5,$6,true) RETURNING *", [req.user.tid, lead?.id, to, body, id, req.user.uid]); if (lead) { await logActivity(req.user.tid, lead.id, req.user.uid, "whatsapp", "WhatsApp sent", body); await recomputeLeadScore(req.user.tid, lead.id); } else { await invalidateTenantCache(req.user.tid); } res.json(m); }));
 const ALLOWED_WA_MEDIA_MIME = new Set([
   "application/pdf",
   "image/jpeg",
@@ -43,6 +43,8 @@ r.post("/send-media", wrap(async (req, res) => {
   if (lead) {
     await logActivity(req.user.tid, lead.id, req.user.uid, "whatsapp", `WhatsApp ${type} sent`, caption || url);
     await recomputeLeadScore(req.user.tid, lead.id);
+  } else {
+    await invalidateTenantCache(req.user.tid);
   }
   res.json(m);
 }));

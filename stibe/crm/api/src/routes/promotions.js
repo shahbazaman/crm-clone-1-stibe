@@ -25,7 +25,23 @@ r.post("/campaigns", wrap(async (req, res) => { const { name, template_name, bod
 r.get("/audience", wrap(async (req, res) => res.json(await rows(`SELECT c.*, (SELECT count(*)::int FROM whatsapp_campaign_recipients x WHERE x.contact_id=c.id) sent FROM contacts c WHERE c.tenant_id=$1 AND ($2::text IS NULL OR c.full_name ILIKE $2 OR c.whatsapp ILIKE $2 OR c.email ILIKE $2) AND (NOT $3 OR c.whatsapp IS NOT NULL) ORDER BY c.created_at DESC`, [req.user.tid, req.query.q ? `%${req.query.q}%` : null, req.query.reachable === "true"]))));
 r.post("/audience", wrap(async (req, res) => { const b = req.body; if (!b.full_name) throw bad("Full name required"); if (!b.whatsapp && !b.phone && !b.email) throw bad("At least one of WhatsApp, phone or email required");
   res.status(201).json(await one("INSERT INTO contacts(tenant_id,full_name,whatsapp,phone,email,company) VALUES($1,$2,$3,$4,$5,$6) RETURNING *", [req.user.tid, b.full_name, normPhone(b.whatsapp), normPhone(b.phone), b.email, b.company])); }));
-r.post("/audience/import", wrap(async (req, res) => { let n = 0; for (const x of req.body.rows || []) { if (!x.full_name || !(x.whatsapp || x.phone || x.email)) continue; await q("INSERT INTO contacts(tenant_id,full_name,whatsapp,phone,email) VALUES($1,$2,$3,$4,$5)", [req.user.tid, x.full_name, normPhone(x.whatsapp), normPhone(x.phone), x.email]); n++; } res.json({ imported: n }); }));
+r.post("/audience/import", wrap(async (req, res) => {
+  const valid = [];
+  for (const x of req.body.rows || []) {
+    if (!x.full_name || !(x.whatsapp || x.phone || x.email)) continue;
+    valid.push([x.full_name, normPhone(x.whatsapp) || null, normPhone(x.phone) || null, x.email || null]);
+  }
+  if (!valid.length) return res.json({ imported: 0 });
+  for (let i = 0; i < valid.length; i += 250) {
+    const chunk = valid.slice(i, i + 250);
+    await q(
+      `INSERT INTO contacts(tenant_id,full_name,whatsapp,phone,email)
+       SELECT $1, fn, wa, ph, em FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS t(fn, wa, ph, em)`,
+      [req.user.tid, chunk.map((r) => r[0]), chunk.map((r) => r[1]), chunk.map((r) => r[2]), chunk.map((r) => r[3])]
+    );
+  }
+  res.json({ imported: valid.length });
+}));
 r.get("/audience/export", wrap(async (req, res) => res.type("text/csv").send(toCsv(["full_name", "whatsapp", "phone", "email"], await rows("SELECT full_name,whatsapp,phone,email FROM contacts WHERE tenant_id=$1", [req.user.tid])))));
 r.delete("/audience/:id", wrap(async (req, res) => { await q("DELETE FROM contacts WHERE id=$1 AND tenant_id=$2", [req.params.id, req.user.tid]); res.json({ ok: true }); }));
 export default r;

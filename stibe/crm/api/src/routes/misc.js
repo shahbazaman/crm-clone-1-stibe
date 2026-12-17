@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js"; import { checkOverlongBreaks } from "../scheduler.js";
+import { Router } from "express"; import { z } from "zod"; import { q, one, rows, wrap, bad, getSetting } from "../util.js"; import { ai } from "../integrations/ai.js"; import { isManager } from "../auth.js"; import { retrieveKnowledgeBase, retrieveLiveCrmContext } from "../rag.js"; import { checkOverlongBreaks } from "../scheduler.js";
 export const search = Router(); export const notif = Router(); export const work = Router(); export const enc = Router(); export const profile = Router();
 search.get("/", wrap(async (req, res) => {
   const s = (req.query.q || "").trim();
@@ -22,7 +22,26 @@ search.get("/", wrap(async (req, res) => {
 }));
 notif.get("/", wrap(async (req, res) => res.json(await rows("SELECT * FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY created_at DESC LIMIT 30", [req.user.tid, req.user.uid]))));
 notif.post("/read", wrap(async (req, res) => { await q("UPDATE notifications SET read_at=now() WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) AND read_at IS NULL", [req.user.tid, req.user.uid]); res.json({ ok: true }); }));
-profile.get("/", wrap(async (req, res) => { const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]); res.json(u); }));
+const UI_PREFS_SCHEMA = z.object({
+  theme: z.enum(["naume", "sapphire", "emerald", "rubellite", "topaz", "amethyst", "aquamarine", "peridot", "tourmaline", "onyx", "diamond"]).optional(),
+  mode: z.enum(["light", "dark"]).optional(),
+  navLayout: z.enum(["sidebar", "dock"]).optional(),
+  chartModes: z.record(z.string().max(64), z.enum(["standard", "dot", "bar3d"])).optional(),
+}).strict();
+
+profile.get("/", wrap(async (req, res) => { const u = await one("SELECT u.id,u.full_name name,u.email,u.role,u.phone, COALESCE(u.ui_prefs,'{}'::jsonb) ui_prefs, t.company_name, t.plan, t.status, t.created_at tenant_created, (SELECT count(*)::int FROM users WHERE tenant_id=t.id AND is_active) seats_used, t.max_users, t.trial_ends_at, (SELECT array_agg(feature_key) FROM tenant_features WHERE tenant_id=t.id AND enabled) features FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1", [req.user.uid]); res.json(u); }));
+profile.patch("/preferences", wrap(async (req, res) => {
+  const parsed = UI_PREFS_SCHEMA.safeParse(req.body || {});
+  if (!parsed.success) throw bad(parsed.error.issues[0]?.message || "Invalid preferences payload");
+  const cur = (await one("SELECT COALESCE(ui_prefs,'{}'::jsonb) ui_prefs FROM users WHERE id=$1", [req.user.uid]))?.ui_prefs || {};
+  const next = {
+    ...cur,
+    ...parsed.data,
+    chartModes: { ...(cur.chartModes || {}), ...(parsed.data.chartModes || {}) },
+  };
+  const upd = await one("UPDATE users SET ui_prefs=$1::jsonb WHERE id=$2 RETURNING ui_prefs", [JSON.stringify(next), req.user.uid]);
+  res.json({ ok: true, ui_prefs: upd?.ui_prefs || next });
+}));
 profile.patch("/", wrap(async (req, res) => { await q("UPDATE users SET phone=COALESCE($1,phone), full_name=COALESCE($2,full_name) WHERE id=$3", [req.body.phone, req.body.name, req.user.uid]); res.json({ ok: true }); }));
 profile.post("/password", wrap(async (req, res) => {
   const bcrypt = (await import("bcryptjs")).default;

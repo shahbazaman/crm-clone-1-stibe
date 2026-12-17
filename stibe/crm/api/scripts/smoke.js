@@ -436,4 +436,43 @@ const sseRes = await fetch(base + A + "/ai/chat/stream", {
 const sseBody = await sseRes.text();
 ok("ai/chat/stream returns text/event-stream", sseRes.status === 200 && (sseRes.headers.get("content-type") || "").includes("text/event-stream") && sseBody.includes("event: sources"), { s: sseRes.status, sseBody: sseBody.slice(0, 120) });
 
+// UI preferences persistence & validation
+r = await call("GET", A + "/me");
+ok("/me includes ui_prefs object", r.s === 200 && r.j.ui_prefs && typeof r.j.ui_prefs === "object", r.j);
+r = await call("PATCH", A + "/me/preferences", { theme: "invalid_theme" });
+ok("/me/preferences rejects invalid theme → 400", r.s === 400, r.j);
+r = await call("PATCH", A + "/me/preferences", { theme: "sapphire", mode: "dark", chartModes: { c1: "bar3d" } });
+ok("/me/preferences saves theme & chartModes", r.s === 200 && r.j.ui_prefs?.theme === "sapphire" && r.j.ui_prefs?.mode === "dark" && r.j.ui_prefs?.chartModes?.c1 === "bar3d", r.j);
+r = await call("PATCH", A + "/me/preferences", { chartModes: { c2: "dot" } });
+ok("/me/preferences deep-merges chartModes", r.s === 200 && r.j.ui_prefs?.theme === "sapphire" && r.j.ui_prefs?.chartModes?.c1 === "bar3d" && r.j.ui_prefs?.chartModes?.c2 === "dot", r.j);
+
+// Reminders weekly strip, day filter, reschedule permissions & audit
+const istNow = new Date(Date.now() + 5.5 * 3600e3);
+const pad2 = (x) => String(x).padStart(2, "0");
+const todayYmd = `${istNow.getUTCFullYear()}-${pad2(istNow.getUTCMonth() + 1)}-${pad2(istNow.getUTCDate())}`;
+const isoDow = (istNow.getUTCDay() + 6) % 7;
+const monIst = new Date(istNow.getTime() - isoDow * 86400e3);
+const weekMonYmd = `${monIst.getUTCFullYear()}-${pad2(monIst.getUTCMonth() + 1)}-${pad2(monIst.getUTCDate())}`;
+const nextDayIst = new Date(istNow.getTime() + 86400e3);
+const tomorrowYmd = `${nextDayIst.getUTCFullYear()}-${pad2(nextDayIst.getUTCMonth() + 1)}-${pad2(nextDayIst.getUTCDate())}`;
+
+const remAdmin = (await call("POST", A + "/reminders", { title: "Admin Call Task", due_at: `${todayYmd}T10:30:00+05:30` })).j;
+const remAgent = (await call("POST", A + "/reminders", { title: "Agent Followup Task", due_at: `${todayYmd}T11:30:00+05:30`, assigned_to: createdAgent.id })).j;
+await call("PATCH", A + `/reminders/${remAdmin.id}`, { action: "complete" });
+
+const wkAdmin = await call("GET", A + `/reminders/week?start=${weekMonYmd}&team=1&nocache=1`);
+ok("/reminders/week returns 7 days + team strips", wkAdmin.s === 200 && Array.isArray(wkAdmin.j.days) && wkAdmin.j.days.length === 7 && wkAdmin.j.total >= 2 && wkAdmin.j.completed >= 1 && Array.isArray(wkAdmin.j.team) && wkAdmin.j.team.some((tm) => tm.user_id === createdAgent.id), wkAdmin.j);
+
+const dayFilt = await call("GET", A + `/reminders?day=${todayYmd}`);
+ok("/reminders?day filters matching IST date", dayFilt.s === 200 && dayFilt.j.data?.some((d) => d.id === remAdmin.id), dayFilt.j);
+
+tok = agentLogin.token;
+const agDeny = await call("PATCH", A + `/reminders/${remAdmin.id}`, { due_at: `${tomorrowYmd}T10:30:00+05:30` });
+ok("counselor cannot reschedule admin reminder → 403", agDeny.s === 403, agDeny.j);
+const agResched = await call("PATCH", A + `/reminders/${remAgent.id}`, { due_at: `${tomorrowYmd}T11:30:00+05:30` });
+ok("counselor reschedules own reminder preserving ISO time → 200", agResched.s === 200 && Boolean(agResched.j.due_at), agResched.j);
+tok = savedTok;
+const reschedAud = await pool.query("SELECT action FROM audit_log WHERE tenant_id=$1 AND action='reminder.reschedule' AND entity_id=$2", [impTenantId, remAgent.id]);
+ok("reminder reschedule records audit_log row", reschedAud.rows.length >= 1, reschedAud.rows);
+
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

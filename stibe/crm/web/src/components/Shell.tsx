@@ -6,7 +6,7 @@ import {
   House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare,
   Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2,
   Search, Crown, Coffee, RefreshCw, Settings, Moon, Sun, Bell, LogOut,
-  Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX
+  Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX, Plus
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Logo from "./Logo";
@@ -21,6 +21,7 @@ import {
 } from "@/lib/themeManager";
 
 const Enceladus = dynamic(() => import("./Enceladus"), { ssr: false });
+const QuickActionsModal = dynamic(() => import("./QuickActionsModal"), { ssr: false });
 
 const NAV = [
   ["/overview", "Dashboard", House, null, null],
@@ -54,6 +55,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [sound, setSound] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [dockMore, setDockMore] = useState(false);
   const [menu, setMenu] = useState<"" | "break" | "notif">("");
   const [cmd, setCmd] = useState(false);
   const [q, setQ] = useState("");
@@ -99,6 +102,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setMobileNav(false);
+    setDockMore(false);
     setMenu("");
   }, [path]);
 
@@ -132,6 +136,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       if (e.key === "Escape") {
         setCmd(false);
         setMobileNav(false);
+        setDockMore(false);
         setMenu("");
       }
     };
@@ -281,6 +286,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     );
   }
   const u = me.data;
+  const features: string[] | null = Array.isArray(u?.features) ? u.features : null;
   const iconBtn =
     "relative grid h-9 w-9 shrink-0 place-items-center rounded-xl text-muted transition-all duration-150 hover:bg-subtle hover:text-foreground active:scale-95";
   const initials = (u?.name || "")
@@ -563,6 +569,18 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </button>
 
           <div className="ml-auto flex items-center gap-0.5">
+            <button
+              type="button"
+              className="grid h-9 w-9 place-items-center rounded-full bg-brand text-brand-fg shadow-xs transition-transform hover:scale-105 active:scale-95"
+              onClick={() => {
+                playSound("click");
+                setQuickOpen(true);
+              }}
+              aria-label="Quick Actions"
+              title="Quick Actions & Themes"
+            >
+              <Plus size={17} strokeWidth={2.25} />
+            </button>
             <Link href="/promotions" className={`${iconBtn} hidden sm:grid`} aria-label="Promotions" title="Promotions">
               <Megaphone size={17} />
             </Link>
@@ -641,7 +659,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-20 pr-0.5 md:pb-4">
+        <main id="main-content" className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-24 pr-0.5 md:pb-4">
           {brk && brkSecs >= 3600 && !brkAlertDismissed && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-300 bg-red-50 px-4 py-2.5 text-xs text-red-900 shadow-xs dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
               <div className="flex items-center gap-2 font-semibold">
@@ -672,10 +690,72 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Mobile bottom quick navigation bar */}
+      {/* Floating pill dock on mobile/tablet */}
+      {dockMore && (
+        <div
+          className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
+          onClick={() => setDockMore(false)}
+        />
+      )}
+      {dockMore && (
+        <div
+          role="dialog"
+          aria-label="More workspace pages"
+          className="bento animate-dropdown fixed inset-x-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md p-3 shadow-2xl md:hidden"
+        >
+          <div className="mb-2 flex items-center justify-between px-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-muted">More Routes</span>
+            <button
+              type="button"
+              onClick={() => {
+                setDockMore(false);
+                setMobileNav(true);
+              }}
+              className="text-xs font-semibold text-brand"
+            >
+              Full Sidebar →
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {NAV.filter(([h, , , roles, feat]) => {
+              if (["/overview", "/leads", "/messages", "/pipeline"].includes(h)) return false;
+              const roleOk = !roles || !u?.role || (roles as readonly string[]).includes(u.role);
+              const featOk = !feat || !features || features.includes(feat);
+              return roleOk && featOk;
+            }).map(([h, l, IconComp]) => (
+              <Link
+                key={h}
+                href={h}
+                onClick={() => {
+                  playSound("tab");
+                  setDockMore(false);
+                }}
+                className={`flex flex-col items-center gap-1 rounded-xl border border-border/60 px-2 py-2 text-center text-[11px] font-semibold transition-colors ${
+                  path === h ? "border-brand bg-brand/10 text-brand" : "bg-subtle/50 text-foreground hover:bg-hover-bg"
+                }`}
+              >
+                <IconComp size={16} />
+                <span className="truncate w-full">{l}</span>
+              </Link>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setDockMore(false);
+                setQuickOpen(true);
+              }}
+              className="flex flex-col items-center gap-1 rounded-xl border border-border/60 bg-subtle/50 px-2 py-2 text-center text-[11px] font-semibold text-foreground hover:bg-hover-bg"
+            >
+              <Settings size={16} />
+              <span className="truncate w-full">Themes</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-border bg-card/95 px-2 py-1.5 backdrop-blur-md md:hidden"
+        className="fixed inset-x-3 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center justify-around rounded-full border border-border bg-card/90 px-2 py-1.5 shadow-xl backdrop-blur-md md:hidden"
       >
         {[
           ["/overview", "Home", House],
@@ -690,11 +770,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               key={h as string}
               href={h as string}
               onClick={() => playSound("tab")}
-              className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold transition-colors ${
-                on ? "text-brand" : "text-muted"
+              className={`flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                on ? "bg-primary text-primary-fg shadow-xs" : "text-muted hover:text-foreground"
               }`}
             >
-              <I2 size={18} />
+              <I2 size={17} />
               <span>{l as string}</span>
             </Link>
           );
@@ -703,11 +783,14 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           type="button"
           onClick={() => {
             playSound("toggle");
-            setMobileNav(true);
+            setDockMore((o) => !o);
           }}
-          className="flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold text-muted"
+          aria-expanded={dockMore}
+          className={`flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+            dockMore ? "bg-primary text-primary-fg" : "text-muted hover:text-foreground"
+          }`}
         >
-          <Menu size={18} />
+          <Menu size={17} />
           <span>More</span>
         </button>
       </nav>
@@ -786,6 +869,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
+
+      <QuickActionsModal
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        user={u}
+        features={features}
+      />
 
       <Enceladus />
     </div>

@@ -123,12 +123,12 @@ export default function Enceladus() {
           onClick={() => setHidden(false)}
           aria-label="Show Naume Bot AI"
           title="Show Naume Bot AI"
-          className="fixed bottom-[4.75rem] right-0 z-40 grid h-10 w-6 place-items-center rounded-l-full bg-brand text-cream shadow-md transition-all hover:w-8 md:bottom-6"
+          className="fixed bottom-[5.5rem] right-0 z-40 grid h-10 w-6 place-items-center rounded-l-full bg-brand text-brand-fg shadow-md transition-all hover:w-8 md:bottom-6"
         >
           <ChevronLeft size={14} />
         </button>
       ) : (
-        <div className="fixed bottom-[4.5rem] right-3 z-40 flex items-center gap-1 md:bottom-5 md:right-5">
+        <div className="fixed bottom-[5.25rem] right-3 z-40 flex items-center gap-1 md:bottom-5 md:right-5">
           <button
             onClick={() => { setOpen(false); setHidden(true); }}
             aria-label="Hide Naume Bot button"

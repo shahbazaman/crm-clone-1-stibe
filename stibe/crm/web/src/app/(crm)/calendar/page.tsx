@@ -1,9 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader, Modal, Field, Card } from "@/components/ui";
 import WeekProgressStrip from "@/components/WeekProgressStrip";
 import { useApi, api, download, fdate } from "@/lib/api";
-import { Download, Plus, Check, Clock, X, RefreshCw } from "lucide-react";
+import { Download, Plus, Check, Clock, X, RefreshCw, GripVertical, CalendarClock } from "lucide-react";
 
 const TASK_PALETTE = [
   { pill: "border-l-[3px] border-l-blue-500 bg-blue-500/15 text-blue-900 dark:bg-blue-500/25 dark:text-blue-200", card: "border-l-4 border-l-blue-500 bg-blue-50/75 hover:bg-blue-50 dark:bg-blue-950/30 dark:hover:bg-blue-950/45", badge: "bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/60 dark:text-blue-200 dark:border-blue-800", dot: "bg-blue-500" },
@@ -57,6 +57,17 @@ export default function Cal() {
   const [add, setAdd] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [syncMsg, setSyncMsg] = useState("");
+  const [toast, setToast] = useState<{ kind: "ok" | "error"; msg: string } | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [movingEventId, setMovingEventId] = useState<string | null>(null);
+  const [moveTargetDate, setMoveTargetDate] = useState("");
+  const [optimisticAt, setOptimisticAt] = useState<Record<string, string>>({});
+  const [touchGhost, setTouchGhost] = useState<{ title: string; x: number; y: number } | null>(null);
+  const inFlightMoves = useRef<Set<string>>(new Set());
+
+  const me = useApi<any>("/me");
+  const isMgr = ["admin", "sub_admin", "manager"].includes(me.data?.role || "");
 
   const pad = (n: number) => String(n).padStart(2, "0");
   const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -68,16 +79,118 @@ export default function Cal() {
   const isToday = (n: number) =>
     n === today.getDate() && month.getMonth() === today.getMonth() && month.getFullYear() === today.getFullYear();
 
+  const mergedEvents = useMemo(
+    () =>
+      (ev.data || []).map((e) =>
+        optimisticAt[e.id] ? { ...e, at: optimisticAt[e.id] } : e
+      ),
+    [ev.data, optimisticAt]
+  );
+
+  const canMoveEvent = (e: any) => {
+    if (kind !== "tasks") return false;
+    if (isMgr) return true;
+    if (!e.assigned_to || !me.data?.id) return true;
+    return e.assigned_to === me.data.id;
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   const byDate = (d: Date) =>
-    (ev.data || []).filter((e) => {
+    mergedEvents.filter((e) => {
       const ed = new Date(e.at);
       return ed.getFullYear() === d.getFullYear() && ed.getMonth() === d.getMonth() && ed.getDate() === d.getDate();
     });
 
+  const moveEventToDate = async (eventId: string, targetYmd: string) => {
+    const item = mergedEvents.find((x) => x.id === eventId);
+    if (!item || !canMoveEvent(item)) return;
+    if (inFlightMoves.current.has(eventId)) return;
+
+    const oldDate = new Date(item.at);
+    const currentYmd = ymd(oldDate);
+    if (currentYmd === targetYmd) return;
+
+    const [yy, mm, dd] = targetYmd.split("-").map(Number);
+    if (!yy || !mm || !dd) return;
+
+    // Preserve local time of day when rescheduling onto the target calendar cell
+    const nextDate = new Date(
+      yy,
+      mm - 1,
+      dd,
+      oldDate.getHours(),
+      oldDate.getMinutes(),
+      oldDate.getSeconds(),
+      oldDate.getMilliseconds()
+    );
+    const nextIso = nextDate.toISOString();
+
+    inFlightMoves.current.add(eventId);
+    const prevOverride = optimisticAt[eventId];
+    setOptimisticAt((prev) => ({ ...prev, [eventId]: nextIso }));
+
+    try {
+      await api("/reminders/" + eventId, { method: "PATCH", body: { due_at: nextIso } });
+      await ev.reload();
+      setOptimisticAt((prev) => {
+        const copy = { ...prev };
+        delete copy[eventId];
+        return copy;
+      });
+      window.dispatchEvent(new Event("naume-reminders-changed"));
+      setToast({ kind: "ok", msg: `Moved "${item.title}" to ${targetYmd}` });
+    } catch (e: any) {
+      setOptimisticAt((prev) => {
+        const copy = { ...prev };
+        if (prevOverride) copy[eventId] = prevOverride;
+        else delete copy[eventId];
+        return copy;
+      });
+      setToast({ kind: "error", msg: e?.message || "Failed to reschedule event" });
+    } finally {
+      inFlightMoves.current.delete(eventId);
+    }
+  };
+
+  const startTouchDrag = (evItem: any, startEvent: React.PointerEvent) => {
+    if (startEvent.pointerType === "mouse" || !canMoveEvent(evItem)) return;
+    startEvent.stopPropagation();
+    setDragId(evItem.id);
+    setTouchGhost({ title: evItem.title, x: startEvent.clientX, y: startEvent.clientY });
+
+    const onMove = (pe: PointerEvent) => {
+      setTouchGhost({ title: evItem.title, x: pe.clientX, y: pe.clientY });
+      const el = document.elementFromPoint(pe.clientX, pe.clientY) as HTMLElement | null;
+      const cell = el?.closest("[data-cal-date]") as HTMLElement | null;
+      setDropTarget(cell?.dataset.calDate || null);
+    };
+    const onUp = (pe: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      const el = document.elementFromPoint(pe.clientX, pe.clientY) as HTMLElement | null;
+      const cell = el?.closest("[data-cal-date]") as HTMLElement | null;
+      const target = cell?.dataset.calDate || null;
+      setTouchGhost(null);
+      setDragId(null);
+      setDropTarget(null);
+      if (target) void moveEventToDate(evItem.id, target);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   const dayEvents = byDate(selectedDay);
   const act = async (id: string, action: string) => {
     await api("/reminders/" + id, { method: "PATCH", body: { action } });
-    ev.reload();
+    await ev.reload();
+    window.dispatchEvent(new Event("naume-reminders-changed"));
   };
 
   return (
@@ -116,6 +229,22 @@ export default function Cal() {
         }
       />
       {syncMsg && <p className="text-xs text-muted">{syncMsg}</p>}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold shadow-sm ${
+            toast.kind === "error"
+              ? "border-error/40 bg-error/10 text-error"
+              : "border-emerald-400/50 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+          }`}
+        >
+          <span>{toast.msg}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss message" className="opacity-70 hover:opacity-100">
+            ×
+          </button>
+        </div>
+      )}
 
       <WeekProgressStrip
         scope="me"
@@ -199,26 +328,48 @@ export default function Cal() {
                 {days.map((n, i) => {
                   const valid = n > 0 && n <= last.getDate();
                   const cellDate = new Date(month.getFullYear(), month.getMonth(), n);
-                  const isSel = valid && ymd(cellDate) === ymd(selectedDay);
+                  const cellYmd = valid ? ymd(cellDate) : "";
+                  const isSel = valid && cellYmd === ymd(selectedDay);
+                  const isDropHot = valid && dropTarget === cellYmd;
                   const list = valid ? byDate(cellDate) : [];
                   return (
                     <div
                       key={i}
+                      data-cal-date={valid ? cellYmd : undefined}
                       onClick={() => valid && setSelectedDay(cellDate)}
+                      onDragOver={(de) => {
+                        if (!valid || kind !== "tasks" || !dragId) return;
+                        de.preventDefault();
+                        if (dropTarget !== cellYmd) setDropTarget(cellYmd);
+                      }}
+                      onDragLeave={() => {
+                        if (dropTarget === cellYmd) setDropTarget(null);
+                      }}
+                      onDrop={(de) => {
+                        if (!valid || kind !== "tasks") return;
+                        de.preventDefault();
+                        const id = de.dataTransfer.getData("text/plain") || dragId;
+                        setDragId(null);
+                        setDropTarget(null);
+                        if (id) void moveEventToDate(id, cellYmd);
+                      }}
                       className={`min-h-24 border-b border-r border-border p-1.5 text-xs transition-colors ${
                         valid ? "cursor-pointer hover:bg-subtle/70" : "bg-subtle/20"
-                      } ${isSel ? "bg-brand/8 ring-1 ring-inset ring-brand/50" : ""}`}
+                      } ${isSel ? "bg-brand/8 ring-1 ring-inset ring-brand/50" : ""} ${
+                        isDropHot ? "!bg-brand/15 ring-2 ring-inset ring-brand" : ""
+                      }`}
                     >
                       {valid && (
                         <>
                           <div className="flex justify-between font-semibold">
-                            <span className={isToday(n) ? "rounded-full bg-brand px-1.5 text-white" : ""}>{n}</span>
+                            <span className={isToday(n) ? "rounded-full bg-brand px-1.5 text-brand-fg" : ""}>{n}</span>
                             <button
                               type="button"
+                              aria-label={`Add event on ${cellYmd}`}
                               className="rounded px-1 text-muted hover:bg-subtle hover:text-foreground"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setAdd(ymd(cellDate));
+                                setAdd(cellYmd);
                               }}
                             >
                               +
@@ -226,11 +377,29 @@ export default function Cal() {
                           </div>
                           {list.slice(0, 3).map((e) => {
                             const tone = eventTone(e);
+                            const draggable = canMoveEvent(e);
                             return (
                               <div
                                 key={e.id}
-                                title={e.title}
-                                className={`mt-1 flex items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-transform hover:scale-[1.01] ${tone.pill} ${e.status === "completed" ? "line-through" : ""}`}
+                                title={draggable ? `${e.title} (drag to reschedule)` : e.title}
+                                draggable={draggable}
+                                onDragStart={(de) => {
+                                  if (!draggable) return;
+                                  de.stopPropagation();
+                                  de.dataTransfer.setData("text/plain", e.id);
+                                  de.dataTransfer.effectAllowed = "move";
+                                  setDragId(e.id);
+                                }}
+                                onDragEnd={() => {
+                                  setDragId(null);
+                                  setDropTarget(null);
+                                }}
+                                onPointerDown={(pe) => startTouchDrag(e, pe)}
+                                className={`mt-1 flex items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-transform hover:scale-[1.01] ${
+                                  draggable ? "cursor-grab active:cursor-grabbing touch-none" : ""
+                                } ${dragId === e.id ? "opacity-45" : ""} ${tone.pill} ${
+                                  e.status === "completed" ? "line-through" : ""
+                                }`}
                               >
                                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
                                 <span className="truncate">{e.title}</span>
@@ -252,14 +421,33 @@ export default function Cal() {
               {Array.from({ length: 7 }, (_, i) => {
                 const start = new Date(selectedDay);
                 start.setDate(selectedDay.getDate() - selectedDay.getDay() + i);
+                const cellYmd = ymd(start);
                 const list = byDate(start);
+                const isDropHot = dropTarget === cellYmd;
                 return (
                   <div
                     key={i}
+                    data-cal-date={cellYmd}
                     onClick={() => setSelectedDay(start)}
+                    onDragOver={(de) => {
+                      if (kind !== "tasks" || !dragId) return;
+                      de.preventDefault();
+                      if (dropTarget !== cellYmd) setDropTarget(cellYmd);
+                    }}
+                    onDragLeave={() => {
+                      if (dropTarget === cellYmd) setDropTarget(null);
+                    }}
+                    onDrop={(de) => {
+                      if (kind !== "tasks") return;
+                      de.preventDefault();
+                      const id = de.dataTransfer.getData("text/plain") || dragId;
+                      setDragId(null);
+                      setDropTarget(null);
+                      if (id) void moveEventToDate(id, cellYmd);
+                    }}
                     className={`cursor-pointer rounded-xl border border-border p-2 text-xs transition-colors hover:bg-subtle/60 ${
-                      ymd(start) === ymd(selectedDay) ? "border-brand bg-brand/5" : ""
-                    }`}
+                      cellYmd === ymd(selectedDay) ? "border-brand bg-brand/5" : ""
+                    } ${isDropHot ? "!bg-brand/15 ring-2 ring-brand" : ""}`}
                   >
                     <div className="mb-2 font-bold">
                       {start.toLocaleDateString("en-IN", { weekday: "short", day: "numeric" })}
@@ -267,8 +455,26 @@ export default function Cal() {
                     {list.length ? (
                       list.map((e) => {
                         const tone = eventTone(e);
+                        const draggable = canMoveEvent(e);
                         return (
-                          <div key={e.id} className={`mb-1 flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-[11px] font-medium ${tone.pill} ${e.status === "completed" ? "line-through" : ""}`}>
+                          <div
+                            key={e.id}
+                            draggable={draggable}
+                            onDragStart={(de) => {
+                              if (!draggable) return;
+                              de.stopPropagation();
+                              de.dataTransfer.setData("text/plain", e.id);
+                              setDragId(e.id);
+                            }}
+                            onDragEnd={() => {
+                              setDragId(null);
+                              setDropTarget(null);
+                            }}
+                            onPointerDown={(pe) => startTouchDrag(e, pe)}
+                            className={`mb-1 flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-[11px] font-medium ${
+                              draggable ? "cursor-grab touch-none" : ""
+                            } ${tone.pill} ${e.status === "completed" ? "line-through" : ""}`}
+                          >
                             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
                             <span className="truncate">{e.title}</span>
                           </div>
@@ -342,15 +548,58 @@ export default function Cal() {
                     </div>
                     <p className="mt-0.5 pl-4 text-xs text-muted">{fdate(e.at)}{e.lead_name ? ` · ${e.lead_name}` : ""}</p>
                     {kind === "tasks" && e.status !== "completed" && e.status !== "cancelled" && (
-                      <div className="mt-2 flex flex-wrap gap-1.5 pl-4 text-xs">
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-4 text-xs">
+                        {canMoveEvent(e) && (
+                          <span
+                            className="inline-flex cursor-grab items-center rounded border border-border/60 bg-card px-1.5 py-1 text-muted touch-none"
+                            onPointerDown={(pe) => startTouchDrag(e, pe)}
+                            title="Drag onto a calendar day to reschedule"
+                          >
+                            <GripVertical size={12} />
+                          </span>
+                        )}
                         <button className="btn btn-ghost !py-1 !px-2 text-emerald-700 dark:text-emerald-300" onClick={() => act(e.id, "complete")}>
                           <Check size={12} /> Done
                         </button>
                         <button className="btn btn-ghost !py-1 !px-2" onClick={() => act(e.id, "snooze")}>
                           <Clock size={12} /> 1h
                         </button>
+                        {canMoveEvent(e) && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost !py-1 !px-2"
+                            onClick={() => {
+                              setMovingEventId(movingEventId === e.id ? null : e.id);
+                              setMoveTargetDate(ymd(new Date(e.at)));
+                            }}
+                          >
+                            <CalendarClock size={12} /> Move to date
+                          </button>
+                        )}
                         <button className="btn btn-ghost !py-1 !px-2 text-red-600 dark:text-red-300" onClick={() => act(e.id, "cancel")}>
                           <X size={12} /> Cancel
+                        </button>
+                      </div>
+                    )}
+                    {movingEventId === e.id && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 pl-4">
+                        <input
+                          type="date"
+                          aria-label={`Move ${e.title} to date`}
+                          value={moveTargetDate}
+                          onChange={(evDate) => setMoveTargetDate(evDate.target.value)}
+                          className="input !w-auto !py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-brand !py-1 !px-2.5 text-xs"
+                          onClick={() => {
+                            const target = moveTargetDate;
+                            setMovingEventId(null);
+                            if (target) void moveEventToDate(e.id, target);
+                          }}
+                        >
+                          Confirm Move
                         </button>
                       </div>
                     )}
@@ -378,12 +627,22 @@ export default function Cal() {
             await api("/reminders", { method: "POST", body: { title, due_at: new Date(v).toISOString(), type: "meeting" } });
             setTitle("");
             setAdd(null);
-            ev.reload();
+            await ev.reload();
+            window.dispatchEvent(new Event("naume-reminders-changed"));
           }}
         >
           Save
         </button>
       </Modal>
+
+      {touchGhost && (
+        <div
+          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-8 rounded-full border border-brand bg-brand px-3 py-1 text-xs font-semibold text-brand-fg shadow-xl"
+          style={{ left: touchGhost.x, top: touchGhost.y }}
+        >
+          {touchGhost.title}
+        </div>
+      )}
     </div>
   );
 }

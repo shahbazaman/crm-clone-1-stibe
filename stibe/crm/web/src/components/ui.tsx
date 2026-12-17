@@ -190,11 +190,11 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
           {l}
         </button>
       ))}
-      <div className="flex w-full items-center gap-1.5 sm:w-auto">
+      <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
         <input
           type="date"
           value={from}
-          className="input flex-1 sm:!w-36 sm:flex-none"
+          className="input min-w-0 flex-1 !px-2 text-xs sm:!w-36 sm:flex-none sm:!px-3"
           onChange={(e) => {
             const v = e.target.value;
             setFrom(v);
@@ -202,11 +202,11 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
           }}
           aria-label="From"
         />
-        <span className="text-muted">→</span>
+        <span className="shrink-0 text-muted">→</span>
         <input
           type="date"
           value={to}
-          className="input flex-1 sm:!w-36 sm:flex-none"
+          className="input min-w-0 flex-1 !px-2 text-xs sm:!w-36 sm:flex-none sm:!px-3"
           onChange={(e) => {
             const v = e.target.value;
             setTo(v);

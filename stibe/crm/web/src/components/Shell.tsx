@@ -693,7 +693,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       {/* Floating pill dock on mobile/tablet */}
       {dockMore && (
         <div
-          className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
+          className="fixed inset-0 z-45 bg-black/25 backdrop-blur-[1px] md:hidden"
           onClick={() => setDockMore(false)}
         />
       )}
@@ -701,7 +701,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <div
           role="dialog"
           aria-label="More workspace pages"
-          className="bento animate-dropdown fixed inset-x-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md p-3 shadow-2xl md:hidden"
+          className="bento animate-dropdown fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-md p-3 shadow-2xl md:hidden"
         >
           <div className="mb-2 flex items-center justify-between px-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-muted">More Routes</span>
@@ -755,7 +755,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed inset-x-3 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center justify-around rounded-full border border-border bg-card/90 px-2 py-1.5 shadow-xl backdrop-blur-md md:hidden"
+        className="fixed inset-x-3 bottom-[max(0.65rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md items-center justify-around rounded-full border border-border bg-card/90 px-2 py-1.5 shadow-xl backdrop-blur-md md:hidden"
       >
         {[
           ["/overview", "Home", House],

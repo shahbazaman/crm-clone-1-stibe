@@ -67,7 +67,7 @@ export function Bar3DChart({
           const isHover = hoverIdx === idx;
           const innerPad = Math.min(6, groupW * 0.12);
           const slotW = (groupW - innerPad * 2) / Math.max(1, series.length);
-          const barW = Math.max(6, slotW - depthX - 2);
+          const barW = Math.min(52, Math.max(8, slotW - depthX - 2));
 
           return (
             <g
@@ -104,7 +104,8 @@ export function Bar3DChart({
               {series.map((s, sIdx) => {
                 const raw = Math.max(0, Number(row[s.key]) || 0);
                 const h = raw > 0 ? Math.max(4, (raw / maxVal) * plotH) : 0;
-                const bx = gx + innerPad + sIdx * slotW;
+                const offsetCenter = Math.max(0, (slotW - depthX - barW) / 2);
+                const bx = gx + innerPad + sIdx * slotW + offsetCenter;
                 const by = padT + plotH - h;
                 if (h === 0) return null;
 

@@ -20,6 +20,7 @@ import {
   isTransientError,
 } from "../src/intelligence.js";
 import { createUploadPresignedUrl } from "../src/storage.js";
+import { cacheWrap, invalidateTenantCache } from "../src/redis.js";
 const slug = "smoke" + Date.now(); execFileSync("node", ["scripts/create-tenant.js", "Smoke Co", slug, `${slug}@t.test`, "Passw0rd12!", "Smoke Admin"], { env: process.env, stdio: "pipe" });
 const srv = app.listen(0); const base = `http://localhost:${srv.address().port}`; let tok, fails = 0, n = 0;
 const call = async (m, p, b, raw) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j }; };
@@ -385,4 +386,27 @@ ok("end break", r.s === 200 && r.j.onBreak === false, r.j);
 r = await call("GET", A + "/leads", null); tok = null; r = await call("GET", A + "/leads"); ok("unauthenticated → 401", r.s === 401);
 r = await call("POST", "/api/public/enquiries", { company: "" }); ok("public enquiry rejects invalid payload → 400", r.s === 400, r.j);
 r = await call("POST", "/api/public/enquiries", { company: "Acme Admissions", email: "founder@acme.test", plan: "Growth AI (yearly)", team_size: "15 users", contact: "+919876500123" }); ok("public pricing enquiry saved → 201", r.s === 201 && r.j.ok === true, r.j);
+
+// Cache tenant-isolation, invalidation, keyset cursor pagination & set-based scoring
+tok = savedTok;
+let cHitsA = 0, cHitsB = 0;
+const cvA1 = await cacheWrap(impTenantId, "unit:same-suffix", 60, async () => { cHitsA++; return { tenant: "A" }; });
+const cvB1 = await cacheWrap(suspendedTenantId, "unit:same-suffix", 60, async () => { cHitsB++; return { tenant: "B" }; });
+const cvA2 = await cacheWrap(impTenantId, "unit:same-suffix", 60, async () => { cHitsA++; return { tenant: "A2" }; });
+ok("cacheWrap isolates tenants for identical suffix", cvA1.tenant === "A" && cvB1.tenant === "B" && cvA2.tenant === "A" && cHitsA === 1 && cHitsB === 1, { cvA1, cvB1, cHitsA, cHitsB });
+await invalidateTenantCache(impTenantId);
+const cvA3 = await cacheWrap(impTenantId, "unit:same-suffix", 60, async () => { cHitsA++; return { tenant: "A-fresh" }; });
+const cvB2 = await cacheWrap(suspendedTenantId, "unit:same-suffix", 60, async () => { cHitsB++; return { tenant: "B2" }; });
+ok("invalidateTenantCache clears only target tenant", cvA3.tenant === "A-fresh" && cvB2.tenant === "B" && cHitsA === 2 && cHitsB === 1, { cvA3, cvB2, cHitsA, cHitsB });
+
+const curP1 = await call("GET", A + "/leads?limit=1");
+const curP2 = curP1.j?.nextCursor ? await call("GET", A + `/leads?limit=1&cursor=${encodeURIComponent(curP1.j.nextCursor)}`) : null;
+ok("leads keyset cursor pagination returns distinct next row without OFFSET", curP1.s === 200 && Boolean(curP1.j.nextCursor) && curP2?.s === 200 && curP2.j.data?.length === 1 && curP2.j.data[0].id !== curP1.j.data[0].id && curP2.j.total === null, { p1: curP1.j?.data?.[0]?.id, p2: curP2?.j?.data?.[0]?.id });
+
+r = await call("POST", A + "/leads/recompute-scores");
+ok("set-based recomputeAllScores succeeds", r.s === 200 && r.j.ok === true && r.j.updated >= 1, r.j);
+
+const audImp = await call("POST", A + "/promotions/audience/import", { rows: [{ full_name: "Batch One", whatsapp: "+919876501111" }, { full_name: "Batch Two", email: "b2@acme.test" }] });
+ok("batched audience import inserts chunk", audImp.s === 200 && audImp.j.imported === 2, audImp.j);
+
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

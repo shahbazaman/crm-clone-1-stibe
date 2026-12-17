@@ -122,26 +122,14 @@ export async function checkOverlongBreaks(onlyUserId = null) {
 
 /** Create due callback/task notifications for all tenants without duplicating alerts. */
 export async function scanDueReminders() {
-  const due = await rows(
-    `SELECT r.id, r.tenant_id, r.assigned_to, r.lead_id, r.title
-     FROM reminders r
-     WHERE r.status='pending'
-       AND r.due_at <= now()
-       AND r.due_at >= now() - interval '24 hours'
-       AND r.assigned_to IS NOT NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM notifications n
-         WHERE n.tenant_id=r.tenant_id AND n.user_id=r.assigned_to AND n.link='/reminders'
-           AND n.title='Reminder due: ' || r.title AND n.created_at > now() - interval '6 hours'
-       )
-     LIMIT 200`
-  );
-  for (const r of due) {
-    await q(
-      "INSERT INTO notifications(tenant_id,user_id,title,body,link) VALUES($1,$2,$3,$4,'/reminders')",
-      [r.tenant_id, r.assigned_to, "Reminder due: " + r.title, "Follow-up task requires attention"]
-    ).catch(() => {});
-  }
+  const { rows: due } = { rows: await rows("SELECT r.id, r.tenant_id, r.assigned_to, r.lead_id, r.title FROM reminders r WHERE r.status='pending' AND r.due_at <= now() AND r.due_at >= now() - interval '24 hours' AND r.assigned_to IS NOT NULL AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.tenant_id=r.tenant_id AND n.user_id=r.assigned_to AND n.link='/reminders' AND n.title='Reminder due: ' || r.title AND n.created_at > now() - interval '6 hours') LIMIT 200") };
+  if (!due.length) return 0;
+  await q(
+    `INSERT INTO notifications(tenant_id,user_id,title,body,link)
+     SELECT tid, uid, title, 'Follow-up task requires attention', '/reminders'
+     FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS t(tid, uid, title)`,
+    [due.map((d) => d.tenant_id), due.map((d) => d.assigned_to), due.map((d) => "Reminder due: " + d.title)]
+  ).catch(() => {});
   return due.length;
 }
 
@@ -276,6 +264,14 @@ export async function processRetryableCallJobs() {
   return retried;
 }
 
+/** Prune old audit_log entries past 365 days in bounded batches. */
+export async function purgeOldOperationalLogs() {
+  const res = await q(
+    "DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE created_at < now() - interval '365 days' LIMIT 1000)"
+  );
+  return res.rowCount || 0;
+}
+
 let timer = null;
 /** Start lightweight background cron inside API when Redis/worker isn't used (e.g. Render Free). */
 export async function startInProcessScheduler() {
@@ -290,6 +286,7 @@ export async function startInProcessScheduler() {
         await checkOverlongBreaks();
         await purgeExpiredTokens();
         await processRecordingRetention();
+        await purgeOldOperationalLogs();
         await processRetryableCallJobs();
       });
     } catch (e) {

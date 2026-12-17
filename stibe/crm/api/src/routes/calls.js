@@ -329,32 +329,72 @@ r.post(
   })
 );
 
+function decodeCallCursor(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const p = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (!p?.ts || !p?.id || !/^[0-9a-f-]{36}$/i.test(String(p.id))) return null;
+    const d = new Date(p.ts);
+    if (Number.isNaN(d.getTime())) return null;
+    return { ts: d.toISOString(), id: String(p.id) };
+  } catch {
+    return null;
+  }
+}
+
 r.get(
   "/",
   wrap(async (req, res) => {
-    const [w, p] = f(req);
+    const [wBase, pBase] = f(req);
     const { limit: lim, offset: off } = paginate(req, 50, 200);
+    const cursor = req.query.cursor ? decodeCallCursor(req.query.cursor) : null;
+    if (req.query.cursor && !cursor) throw bad("Invalid cursor");
+
+    const p = [...pBase];
+    let w = wBase;
+    if (cursor) {
+      p.push(cursor.ts, cursor.id);
+      w += ` AND (c.started_at, c.id) < ($${p.length - 1}::timestamptz, $${p.length}::uuid)`;
+    }
+
     const limIdx = p.length + 1;
-    const offIdx = p.length + 2;
-    const data = await rows(
-      `SELECT c.id,c.direction,COALESCE(c.call_method,'exotel') call_method,c.from_number,c.to_number,c.outcome,c.duration_sec,c.started_at,
-       (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
-       (c.transcript IS NOT NULL AND c.transcript<>'') has_transcript,
-       c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,c.analysis_status,c.analysis,
-       c.pipeline_stage,c.last_stage,c.pipeline_error,c.summary_json,c.insights_json,c.performance_json,c.token_usage,
-       c.call_command_id, req_u.full_name AS dial_requested_by,
-       l.id lead_id,l.name lead_name,u.full_name agent_name
-       FROM exotel_call_logs c
-       LEFT JOIN leads l ON l.id=c.lead_id
-       LEFT JOIN users u ON u.id=c.agent_id
-       LEFT JOIN call_commands cc ON cc.id=c.call_command_id
-       LEFT JOIN users req_u ON req_u.id=cc.requested_by
-       WHERE ${w} ORDER BY c.started_at DESC LIMIT $${limIdx} OFFSET $${offIdx}`,
-      [...p, lim, off]
-    );
+    const queryParams = cursor ? [...p, lim + 1] : [...p, lim + 1, off];
+    const offClause = cursor ? "" : ` OFFSET $${limIdx + 1}`;
+    const needTotal = !cursor || req.query.include_total === "1";
+
+    const [raw, totalRow] = await Promise.all([
+      rows(
+        `SELECT c.id,c.direction,COALESCE(c.call_method,'exotel') call_method,c.from_number,c.to_number,c.outcome,c.duration_sec,c.started_at,
+         (c.recording_url IS NOT NULL OR c.recording_key IS NOT NULL) has_recording,
+         (c.transcript IS NOT NULL AND c.transcript<>'') has_transcript,
+         c.transcript,c.translated_text,c.transcript_language,c.translated_language,c.transcript_turns,c.analysis_status,c.analysis,
+         c.pipeline_stage,c.last_stage,c.pipeline_error,c.summary_json,c.insights_json,c.performance_json,c.token_usage,
+         c.call_command_id, req_u.full_name AS dial_requested_by,
+         l.id lead_id,l.name lead_name,u.full_name agent_name
+         FROM exotel_call_logs c
+         LEFT JOIN leads l ON l.id=c.lead_id
+         LEFT JOIN users u ON u.id=c.agent_id
+         LEFT JOIN call_commands cc ON cc.id=c.call_command_id
+         LEFT JOIN users req_u ON req_u.id=cc.requested_by
+         WHERE ${w} ORDER BY c.started_at DESC, c.id DESC LIMIT $${limIdx}${offClause}`,
+        queryParams
+      ),
+      needTotal ? one(`SELECT count(*)::int n FROM exotel_call_logs c LEFT JOIN leads l ON l.id=c.lead_id WHERE ${wBase}`, pBase) : Promise.resolve(null),
+    ]);
+
+    const hasMore = raw.length > lim;
+    const data = hasMore ? raw.slice(0, lim) : raw;
+    const last = data.length ? data[data.length - 1] : null;
+    const nextCursor =
+      hasMore && last
+        ? Buffer.from(JSON.stringify({ ts: new Date(last.started_at).toISOString(), id: last.id }), "utf8").toString("base64url")
+        : null;
+
     res.json({
       data,
-      total: (await one(`SELECT count(*)::int n FROM exotel_call_logs c LEFT JOIN leads l ON l.id=c.lead_id WHERE ${w}`, p)).n,
+      total: totalRow ? totalRow.n : null,
+      nextCursor,
+      hasMore,
     });
   })
 );

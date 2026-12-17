@@ -83,7 +83,7 @@ export default function ChartShell({
     saveChartMode(chartId, next);
     playSound("chartMode");
   };
-  const altHeight = Math.max(height, 260);
+  const altHeight = Math.max(height, 300);
 
   const todayLabel = findTodayLabel(data, xKey);
   const disabledReason = disabledModes?.dot || disabledModes?.bar3d || "";

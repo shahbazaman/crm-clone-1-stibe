@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChartSeriesDef } from "./DotMatrixChart";
 
 export function Bar3DChart({
   data,
   xKey,
   series,
-  height = 260,
+  height = 300,
   todayLabel,
 }: {
   data: any[];
@@ -16,35 +16,50 @@ export function Bar3DChart({
   height?: number;
   todayLabel?: string;
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [containerW, setContainerW] = useState(520);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const items = data.slice(-16);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const sync = () => {
+      if (el.clientWidth > 180) setContainerW(el.clientWidth);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const items = data.slice(-14);
   if (!items.length) {
     return <p className="py-10 text-center text-xs text-muted">No chart data for this period.</p>;
   }
 
-  const effH = Math.max(height, 260);
+  const effH = Math.max(height, 300);
   const maxVal = Math.max(
     1,
     ...items.flatMap((row) => series.map((s) => Math.max(0, Number(row[s.key]) || 0)))
   );
-  const padL = 40;
-  const padR = 16;
-  const padT = 22;
-  const padB = 36;
+  const padL = 42;
+  const padR = 18;
+  const padT = 24;
+  const padB = 38;
   const colsCount = items.length;
-  const width = Math.max(420, colsCount * Math.max(42, series.length * 24 + 16) + padL + padR);
+  const minReqW = colsCount * Math.max(54, series.length * 28 + 20) + padL + padR;
+  const width = Math.max(containerW, minReqW);
   const plotW = width - padL - padR;
   const plotH = effH - padT - padB;
   const groupW = plotW / Math.max(1, colsCount);
-  const depthX = Math.min(9, Math.max(5, groupW * 0.16));
+  const depthX = Math.min(11, Math.max(6, groupW * 0.16));
   const depthY = Math.round(depthX * 0.72);
 
   return (
-    <div className="relative w-full overflow-x-auto" data-chart-mode="bar3d">
+    <div ref={wrapRef} className="relative w-full overflow-x-auto" data-chart-mode="bar3d">
       <svg
         viewBox={`0 0 ${width} ${effH}`}
-        className="w-full min-w-[300px]"
-        style={{ height: effH }}
+        style={{ width: `${width}px`, height: `${effH}px`, minWidth: "100%" }}
         role="img"
         aria-label="3D prism bar chart visualization"
       >
@@ -53,8 +68,8 @@ export function Bar3DChart({
           const v = Math.round(maxVal * t);
           return (
             <g key={t}>
-              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="var(--border)" strokeDasharray="3 3" strokeOpacity={0.6} />
-              <text x={padL - 6} y={y + 3} textAnchor="end" fontSize={10} fill="var(--muted)" fontFamily="var(--font-mono)">
+              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="var(--border)" strokeDasharray="3 3" strokeOpacity={0.65} />
+              <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={11} fill="var(--muted)" fontFamily="var(--font-mono)">
                 {v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}
               </text>
             </g>
@@ -66,9 +81,9 @@ export function Bar3DChart({
           const label = String(row[xKey] ?? "");
           const isToday = Boolean(todayLabel && label === todayLabel);
           const isHover = hoverIdx === idx;
-          const innerPad = Math.min(6, groupW * 0.12);
+          const innerPad = Math.min(8, groupW * 0.12);
           const slotW = (groupW - innerPad * 2) / Math.max(1, series.length);
-          const barW = Math.min(54, Math.max(14, slotW - depthX - 2));
+          const barW = Math.min(58, Math.max(18, slotW - depthX - 3));
 
           return (
             <g
@@ -85,7 +100,7 @@ export function Bar3DChart({
                 y={padT}
                 width={groupW}
                 height={plotH}
-                rx={6}
+                rx={8}
                 fill={isHover ? "var(--hover-bg)" : "transparent"}
                 fillOpacity={0.5}
               />
@@ -97,14 +112,14 @@ export function Bar3DChart({
                   x2={gx + groupW / 2}
                   y2={padT + plotH}
                   stroke="var(--brand)"
-                  strokeWidth={1.5}
+                  strokeWidth={1.6}
                   strokeDasharray="4 3"
                 />
               )}
 
               {series.map((s, sIdx) => {
                 const raw = Math.max(0, Number(row[s.key]) || 0);
-                const h = raw > 0 ? Math.max(4, (raw / maxVal) * plotH) : 0;
+                const h = raw > 0 ? Math.max(8, (raw / maxVal) * plotH) : 0;
                 const offsetCenter = Math.max(0, (slotW - depthX - barW) / 2);
                 const bx = gx + innerPad + sIdx * slotW + offsetCenter;
                 const by = padT + plotH - h;
@@ -112,11 +127,10 @@ export function Bar3DChart({
 
                 const topPts = `${bx},${by} ${bx + depthX},${by - depthY} ${bx + barW + depthX},${by - depthY} ${bx + barW},${by}`;
                 const rightPts = `${bx + barW},${by} ${bx + barW + depthX},${by - depthY} ${bx + barW + depthX},${by + h - depthY} ${bx + barW},${by + h}`;
-                const op = s.isProjected ? 0.55 : isHover ? 1 : 0.92;
+                const op = s.isProjected ? 0.58 : isHover ? 1 : 0.94;
 
                 return (
                   <g key={s.key} opacity={op}>
-                    {/* Front face */}
                     <rect
                       x={bx}
                       y={by}
@@ -126,22 +140,20 @@ export function Bar3DChart({
                       stroke={s.isProjected ? s.color : "none"}
                       strokeDasharray={s.isProjected ? "3 2" : undefined}
                     />
-                    {/* Top face highlight */}
                     <polygon points={topPts} fill={s.color} />
-                    <polygon points={topPts} fill="#ffffff" fillOpacity={0.28} />
-                    {/* Right side bevel shadow */}
+                    <polygon points={topPts} fill="#ffffff" fillOpacity={0.3} />
                     <polygon points={rightPts} fill={s.color} />
                     <polygon points={rightPts} fill="#000000" fillOpacity={0.22} />
                   </g>
                 );
               })}
 
-              {(colsCount <= 10 || idx % Math.ceil(colsCount / 8) === 0 || isToday) && (
+              {(colsCount <= 12 || idx % Math.ceil(colsCount / 8) === 0 || isToday) && (
                 <text
                   x={gx + groupW / 2}
                   y={effH - 10}
                   textAnchor="middle"
-                  fontSize={10.5}
+                  fontSize={11}
                   fontWeight={isToday ? 700 : 500}
                   fill={isToday ? "var(--brand)" : "var(--muted)"}
                 >

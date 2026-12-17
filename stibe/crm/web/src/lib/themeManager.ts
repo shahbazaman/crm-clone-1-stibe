@@ -78,6 +78,40 @@ export function setThemeSelection(themeId: ThemeId, persistRemote = true) {
   }
 }
 
+function buildAmoebaClipKeyframes(cx: number, cy: number, maxRadius: number): Keyframe[] {
+  const POINTS = 36;
+  const STEPS = 14;
+  const frames: Keyframe[] = [];
+
+  for (let s = 0; s <= STEPS; s++) {
+    const t = s / STEPS;
+    // Cubic ease-out base expansion extended past corners so valleys clear viewport cleanly
+    const eased = 1 - Math.pow(1 - t, 2.65);
+    const baseR = eased * maxRadius * 1.32;
+    // Water-ripple / amoeba lobe wobble swells smoothly mid-transition and settles evenly at start/end
+    const swell = Math.sin(Math.PI * Math.min(1, t * 1.04)) * (1 - t * 0.35);
+    const phaseA = t * Math.PI * 1.6;
+    const phaseB = t * Math.PI * 2.2;
+    const pts: string[] = [];
+
+    for (let i = 0; i < POINTS; i++) {
+      const a = (i / POINTS) * Math.PI * 2;
+      const lobeWave =
+        0.22 * Math.sin(3 * a + phaseA) +
+        0.15 * Math.cos(5 * a - phaseB) +
+        0.09 * Math.sin(7 * a + phaseA * 0.7);
+      const r = Math.max(0, baseR * (1 + swell * lobeWave));
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      pts.push(`${px.toFixed(1)}px ${py.toFixed(1)}px`);
+    }
+
+    frames.push({ clipPath: `polygon(${pts.join(", ")})` });
+  }
+
+  return frames;
+}
+
 export function toggleAppearanceWithWipe(
   nextMode: AppearanceMode,
   originEl?: HTMLElement | null,
@@ -123,15 +157,11 @@ export function toggleAppearanceWithWipe(
     transition.ready
       .then(() => {
         document.documentElement.animate(
+          buildAmoebaClipKeyframes(x, y, maxRadius),
           {
-            clipPath: [
-              `circle(0px at ${x}px ${y}px)`,
-              `circle(${Math.ceil(maxRadius)}px at ${x}px ${y}px)`,
-            ],
-          },
-          {
-            duration: 420,
+            duration: 780,
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "both",
             pseudoElement: "::view-transition-new(root)",
           }
         );

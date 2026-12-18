@@ -20,7 +20,75 @@ search.get("/", wrap(async (req, res) => {
     )
   );
 }));
-notif.get("/", wrap(async (req, res) => res.json(await rows("SELECT * FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY created_at DESC LIMIT 30", [req.user.tid, req.user.uid]))));
+async function syncUserNearDueTaskNotifications(tid, uid) {
+  const soon = await rows(
+    `SELECT r.id, r.title, r.due_at,
+            CASE
+              WHEN r.due_at > now() THEN 'Task due soon: ' || r.title
+              ELSE 'Reminder due: ' || r.title
+            END AS notif_title,
+            CASE
+              WHEN r.due_at > now() THEN 'Due at ' || to_char(r.due_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon, HH12:MI AM') || ' IST'
+              ELSE 'Follow-up task requires attention'
+            END AS notif_body
+     FROM reminders r
+     WHERE r.tenant_id=$1
+       AND COALESCE(r.assigned_to, r.created_by)=$2
+       AND r.status='pending'
+       AND r.due_at <= now() + interval '120 minutes'
+       AND r.due_at >= now() - interval '24 hours'
+       AND NOT EXISTS (
+         SELECT 1 FROM notifications n
+         WHERE n.tenant_id=r.tenant_id
+           AND n.user_id=$2
+           AND n.link='/reminders'
+           AND n.title IN ('Task due soon: ' || r.title, 'Reminder due: ' || r.title)
+           AND n.created_at > now() - interval '6 hours'
+       )
+     LIMIT 25`,
+    [tid, uid]
+  );
+  if (soon.length) {
+    await q(
+      `INSERT INTO notifications(tenant_id,user_id,title,body,link)
+       SELECT $1, $2, title, body, '/reminders'
+       FROM unnest($3::text[], $4::text[]) AS t(title, body)`,
+      [tid, uid, soon.map((s) => s.notif_title), soon.map((s) => s.notif_body)]
+    ).catch(() => {});
+  }
+}
+
+notif.get("/", wrap(async (req, res) => {
+  await syncUserNearDueTaskNotifications(req.user.tid, req.user.uid).catch(() => {});
+  const onlyUnread = req.query.unread === "1" || req.query.filter === "unread";
+  const w = onlyUnread ? " AND read_at IS NULL" : "";
+  res.json(await rows(`SELECT * FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2)${w} ORDER BY read_at IS NOT NULL ASC, created_at DESC LIMIT 40`, [req.user.tid, req.user.uid]));
+}));
+notif.get("/summary", wrap(async (req, res) => {
+  await syncUserNearDueTaskNotifications(req.user.tid, req.user.uid).catch(() => {});
+  const [nRow, waRow, igRow, soonRow] = await Promise.all([
+    one("SELECT count(*) FILTER (WHERE read_at IS NULL)::int unread_notifications FROM notifications WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2)", [req.user.tid, req.user.uid]),
+    one("SELECT count(*)::int messages, count(DISTINCT wa_number)::int chats FROM whatsapp_messages WHERE tenant_id=$1 AND direction='in' AND NOT is_read", [req.user.tid]),
+    one("SELECT count(*)::int messages, count(DISTINCT ig_user_id)::int chats FROM instagram_messages WHERE tenant_id=$1 AND direction='inbound' AND NOT is_read", [req.user.tid]).catch(() => ({ messages: 0, chats: 0 })),
+    one("SELECT count(*)::int due_soon FROM reminders WHERE tenant_id=$1 AND COALESCE(assigned_to, created_by)=$2 AND status='pending' AND due_at <= now() + interval '120 minutes' AND due_at >= now() - interval '24 hours'", [req.user.tid, req.user.uid]),
+  ]);
+  const unreadWa = waRow?.messages || 0;
+  const unreadIg = igRow?.messages || 0;
+  res.json({
+    unread_notifications: nRow?.unread_notifications || 0,
+    unread_whatsapp: unreadWa,
+    unread_whatsapp_chats: waRow?.chats || 0,
+    unread_instagram: unreadIg,
+    unread_instagram_chats: igRow?.chats || 0,
+    total_unread_messages: unreadWa + unreadIg,
+    due_soon_tasks: soonRow?.due_soon || 0,
+  });
+}));
+notif.patch("/:id/read", wrap(async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id || ""))) throw bad("Invalid notification ID");
+  await q("UPDATE notifications SET read_at=COALESCE(read_at, now()) WHERE id=$1 AND tenant_id=$2 AND (user_id IS NULL OR user_id=$3)", [req.params.id, req.user.tid, req.user.uid]);
+  res.json({ ok: true });
+}));
 notif.post("/read", wrap(async (req, res) => { await q("UPDATE notifications SET read_at=now() WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=$2) AND read_at IS NULL", [req.user.tid, req.user.uid]); res.json({ ok: true }); }));
 const UI_PREFS_SCHEMA = z.object({
   theme: z.enum(["naume", "sapphire", "emerald", "rubellite", "topaz", "amethyst", "aquamarine", "peridot", "tourmaline", "onyx", "diamond"]).optional(),

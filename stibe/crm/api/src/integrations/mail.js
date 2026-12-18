@@ -3,13 +3,14 @@ import tls from "tls";
 import { platform } from "../util.js";
 
 // Email client supporting Resend HTTPS API (port 443, Render/Vercel friendly), implicit TLS SMTP (465), and STARTTLS SMTP (587)
-export async function sendMail(to, subject, text) {
+export async function sendMail(to, subject, text, opts = {}) {
   const s = await platform("smtp");
   if (!s.enabled || (!s.host && !s.resend_api_key)) throw new Error("Email/SMTP not configured (Admin → Settings → Email / SMTP)");
-  return sendWithSmtpConfig(s, to, subject, text);
+  return sendWithSmtpConfig(s, to, subject, text, opts);
 }
 
-export async function sendWithSmtpConfig(s, to, subject, text) {
+export async function sendWithSmtpConfig(s, to, subject, text, opts = {}) {
+  const attachments = Array.isArray(opts?.attachments) ? opts.attachments.filter((a) => a?.filename && a?.contentBase64) : [];
   const resendKey =
     s.resend_api_key ||
     ((s.host || "").toLowerCase().includes("resend") || String(s.password || "").startsWith("re_") ? s.password : "");
@@ -19,7 +20,15 @@ export async function sendWithSmtpConfig(s, to, subject, text) {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, text }),
+      body: JSON.stringify({
+        from,
+        to: [to],
+        subject,
+        text,
+        ...(attachments.length
+          ? { attachments: attachments.map((a) => ({ filename: a.filename, content: a.contentBase64 })) }
+          : {}),
+      }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || j.error?.message || `Resend error (${r.status})`);
@@ -37,15 +46,39 @@ export async function sendWithSmtpConfig(s, to, subject, text) {
     let stage = "greeting";
 
     const send = (line) => sock.write(line + "\r\n");
-    const mailBody = [
-      `From: ${s.from_name || "Naume CRM"} <${s.from_address || s.username}>`,
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      `Content-Type: text/plain; charset=utf-8`,
-      ``,
-      `${text}`,
-      `.`,
-    ].join("\r\n");
+    const boundary = "----NaumeMime_" + Date.now().toString(36);
+    const mailBody = attachments.length
+      ? [
+          `From: ${s.from_name || "Naume CRM"} <${s.from_address || s.username}>`,
+          `To: ${to}`,
+          `Subject: ${subject}`,
+          `MIME-Version: 1.0`,
+          `Content-Type: multipart/mixed; boundary="${boundary}"`,
+          ``,
+          `--${boundary}`,
+          `Content-Type: text/plain; charset=utf-8`,
+          ``,
+          `${text}`,
+          ...attachments.flatMap((a) => [
+            `--${boundary}`,
+            `Content-Type: ${a.contentType || "application/octet-stream"}; name="${a.filename}"`,
+            `Content-Disposition: attachment; filename="${a.filename}"`,
+            `Content-Transfer-Encoding: base64`,
+            ``,
+            String(a.contentBase64).replace(/(.{76})/g, "$1\r\n"),
+          ]),
+          `--${boundary}--`,
+          `.`,
+        ].join("\r\n")
+      : [
+          `From: ${s.from_name || "Naume CRM"} <${s.from_address || s.username}>`,
+          `To: ${to}`,
+          `Subject: ${subject}`,
+          `Content-Type: text/plain; charset=utf-8`,
+          ``,
+          `${text}`,
+          `.`,
+        ].join("\r\n");
 
     const authCmds = [
       `EHLO stibe.local`,

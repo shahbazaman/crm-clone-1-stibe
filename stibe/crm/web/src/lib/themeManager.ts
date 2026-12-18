@@ -159,8 +159,8 @@ export function toggleAppearanceWithWipe(
         document.documentElement.animate(
           buildAmoebaClipKeyframes(x, y, maxRadius),
           {
-            duration: 780,
-            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            duration: 1850,
+            easing: "cubic-bezier(0.32, 0.08, 0.24, 1)",
             fill: "both",
             pseudoElement: "::view-transition-new(root)",
           }

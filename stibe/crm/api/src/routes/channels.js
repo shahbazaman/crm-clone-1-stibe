@@ -1,8 +1,9 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { q, one, rows, wrap, bad, platform, logActivity, audit } from "../util.js";
 import { sendMail } from "../integrations/mail.js";
 import { ai } from "../integrations/ai.js";
 import { isManager } from "../auth.js";
+import { isR2Configured, uploadObjectBuffer } from "../storage.js";
 
 const r = Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -129,10 +130,51 @@ r.get(
       title: m.title,
       direction: m.type === "email_received" ? "inbound" : "outbound",
       body: m.title && m.body && m.title !== m.body ? `${m.title}\n${m.body}` : m.body || m.title || "",
+      meta: m.meta || null,
+      attachments: Array.isArray(m.meta?.attachments) ? m.meta.attachments : [],
+      media_url: Array.isArray(m.meta?.attachments) && m.meta.attachments[0]?.url ? m.meta.attachments[0].url : null,
+      media_type: Array.isArray(m.meta?.attachments) && m.meta.attachments[0]?.type ? m.meta.attachments[0].type : null,
       created_at: m.created_at,
     }));
 
     res.json({ lead, smtp_configured: smtpConfigured, messages });
+  })
+);
+
+r.post(
+  "/:channel/upload-file",
+  express.raw({ type: "*/*", limit: "20mb" }),
+  wrap(async (req, res) => {
+    const ch = String(req.params.channel || "").toLowerCase();
+    if (!ALLOWED_CHANNELS.has(ch)) throw bad("Unsupported channel", 404);
+    const filename = String(req.query.filename || req.headers["x-file-name"] || "attachment.bin").slice(0, 120);
+    const mime = String(req.query.content_type || req.headers["content-type"] || "application/octet-stream").split(";")[0].trim().toLowerCase();
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) throw bad("Empty file upload", 400);
+    const type = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : "document";
+    if (isR2Configured()) {
+      const stored = await uploadObjectBuffer({ tenantId: req.user.tid, folder: ch, filename, contentType: mime, buffer: buf });
+      return res.status(201).json({
+        ok: true,
+        storage: "s3",
+        type,
+        mime,
+        filename,
+        ...(ch === "email" && buf.length <= 10 * 1024 * 1024 ? { contentBase64: buf.toString("base64") } : {}),
+        ...stored,
+      });
+    }
+    if (buf.length > 10 * 1024 * 1024) throw bad("Attachment exceeds 10 MB direct limit without object storage", 413);
+    res.status(201).json({
+      ok: true,
+      storage: "inline",
+      type,
+      mime,
+      filename,
+      size: buf.length,
+      url: null,
+      contentBase64: buf.toString("base64"),
+    });
   })
 );
 
@@ -143,7 +185,15 @@ r.post(
     if (!ALLOWED_CHANNELS.has(ch)) throw bad("Unsupported channel", 404);
 
     const leadId = req.body?.lead_id || req.body?.to;
-    const body = String(req.body?.body || "").trim();
+    const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments.slice(0, 5) : [];
+    const attachmentsMeta = rawAttachments.map((a) => ({
+      filename: String(a.filename || "attachment").slice(0, 120),
+      contentType: String(a.contentType || a.mime || "application/octet-stream"),
+      type: String(a.type || "document"),
+      size: Number(a.size || 0),
+      url: a.url || null,
+    }));
+    const body = String(req.body?.body || "").trim() || (attachmentsMeta.length ? `[Attachment: ${attachmentsMeta.map((a) => a.filename).join(", ")}]` : "");
     const subject = String(req.body?.subject || "").trim() || "Follow-up from Naume CRM";
     if (!leadId || !body) throw bad("Lead ID and message body are required");
 
@@ -155,19 +205,20 @@ r.post(
       if (!s?.enabled || (!s.host && !s.resend_api_key)) {
         throw bad("Email / SMTP / Resend is not configured yet. Configure it in Admin Settings → Email / SMTP.", 412);
       }
-      await sendMail(lead.email, subject, body);
+      await sendMail(lead.email, subject, body, { attachments: rawAttachments });
       await logActivity(req.user.tid, lead.id, req.user.uid, "email_sent", subject, body, {
         to: lead.email,
         subject,
+        attachments: attachmentsMeta,
       });
       await audit(req, "channel.email.send", "lead", lead.id, ["email_sent"]);
-      return res.status(201).json({ ok: true, to: lead.email, subject });
+      return res.status(201).json({ ok: true, to: lead.email, subject, attachments: attachmentsMeta });
     }
 
     const title = ch === "sheets" ? "Google Sheet Lead Note" : "Channel Follow-up Note";
-    await logActivity(req.user.tid, lead.id, req.user.uid, "note", title, body, { channel: ch });
+    await logActivity(req.user.tid, lead.id, req.user.uid, "note", title, body, { channel: ch, attachments: attachmentsMeta });
     await audit(req, `channel.${ch}.note`, "lead", lead.id, ["note"]);
-    res.status(201).json({ ok: true, lead_id: lead.id });
+    res.status(201).json({ ok: true, lead_id: lead.id, attachments: attachmentsMeta });
   })
 );
 

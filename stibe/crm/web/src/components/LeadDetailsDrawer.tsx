@@ -138,10 +138,9 @@ export default function LeadDetailsDrawer({
       name: lead?.name || "",
       phone: lead?.phone || "",
       email: lead?.email || "",
+      address: lead?.address || "",
       city: lead?.city || "",
-      board: lead?.board || "",
-      class_grade: lead?.class_grade || "",
-      course_program: lead?.course_program || "",
+      state: lead?.state || "",
       company: lead?.company || "",
       category: lead?.category || "",
       sub_category: lead?.sub_category || "",
@@ -281,9 +280,7 @@ export default function LeadDetailsDrawer({
     Campaign: lead.campaign,
     "Ad set": lead.ad_set,
     Priority: lead.priority ? String(lead.priority).replace(/^./, (c) => c.toUpperCase()) : null,
-    Board: lead.board,
-    Class: lead.class_grade,
-    Course: lead.course_program,
+    Address: lead.address,
     City: lead.city,
     State: lead.state,
     Company: lead.company,
@@ -393,16 +390,10 @@ export default function LeadDetailsDrawer({
                   onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                 />
                 <input
-                  className="input text-xs"
-                  placeholder="Board"
-                  value={editForm.board}
-                  onChange={(e) => setEditForm({ ...editForm, board: e.target.value })}
-                />
-                <input
-                  className="input text-xs"
-                  placeholder="Class / Grade"
-                  value={editForm.class_grade}
-                  onChange={(e) => setEditForm({ ...editForm, class_grade: e.target.value })}
+                  className="input col-span-2 text-xs"
+                  placeholder="Address"
+                  value={editForm.address || ""}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
                 />
                 <input
                   className="input text-xs"
@@ -412,9 +403,15 @@ export default function LeadDetailsDrawer({
                 />
                 <input
                   className="input text-xs"
-                  placeholder="Course / Program"
-                  value={editForm.course_program}
-                  onChange={(e) => setEditForm({ ...editForm, course_program: e.target.value })}
+                  placeholder="State"
+                  value={editForm.state || ""}
+                  onChange={(e) => setEditForm({ ...editForm, state: e.target.value })}
+                />
+                <input
+                  className="input text-xs"
+                  placeholder="Company / Organization"
+                  value={editForm.company || ""}
+                  onChange={(e) => setEditForm({ ...editForm, company: e.target.value })}
                 />
                 <input
                   className="input text-xs"

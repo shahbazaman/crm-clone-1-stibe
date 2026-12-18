@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   House, LayoutDashboard, Target, TrendingUp, Users, MessageSquare,
-  Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2,
+  Kanban, CalendarDays, SquareCheckBig, BarChart3, IndianRupee, Trash2, Check, CheckCheck,
   Search, Crown, Coffee, RefreshCw, Settings, Moon, Sun, Bell, LogOut,
   Utensils, Pause, ChevronLeft, Menu, X, Megaphone, MessageCircle, Volume2, VolumeX, Plus
 } from "lucide-react";
@@ -58,6 +58,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [quickOpen, setQuickOpen] = useState(false);
   const [dockMore, setDockMore] = useState(false);
   const [menu, setMenu] = useState<"" | "break" | "notif">("");
+  const [notifTab, setNotifTab] = useState<"all" | "unread" | "messages">("all");
   const [cmd, setCmd] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<any[]>([]);
@@ -73,6 +74,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const unread = useApi<any>("/whatsapp/unread");
   const igUnread = useApi<any>(ready && me.data?.show_instagram !== false ? "/instagram/unread" : null);
   const rem = useApi<any>("/reminders/summary");
+  const notifSum = useApi<any>(ready ? "/notifications/summary" : null);
   const notifs = useApi<any[]>(ready && menu === "notif" ? "/notifications" : null);
   const prefsHydrated = useRef(false);
 
@@ -634,29 +636,197 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             </button>
             <div className="relative">
               <button
-                className={iconBtn}
+                className={`${iconBtn} relative`}
                 onClick={() => {
                   playSound("click");
-                  setMenu(menu === "notif" ? "" : "notif");
+                  const next = menu === "notif" ? "" : "notif";
+                  setMenu(next);
+                  if (next === "notif") {
+                    notifs.reload();
+                    notifSum.reload();
+                  }
                 }}
                 aria-label="Notifications"
                 title="Notifications"
               >
                 <Bell size={17} />
+                {((notifSum.data?.unread_notifications || 0) + (notifSum.data?.total_unread_messages || 0)) > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-brand px-1 text-[9px] font-bold text-white shadow-xs">
+                    {Math.min(99, (notifSum.data?.unread_notifications || 0) + (notifSum.data?.total_unread_messages || 0))}
+                  </span>
+                )}
               </button>
               {menu === "notif" && (
-                <div className="bento animate-dropdown absolute right-0 top-11 z-30 w-72 max-w-[90vw] sm:w-80">
-                  <p className="border-b border-border p-4 font-semibold">Notifications</p>
-                  {notifs.data?.length ? (
-                    notifs.data.map((n) => (
-                      <div key={n.id} className="border-b border-border p-3 text-sm last:border-0">
-                        <b>{n.title}</b>
-                        <p className="text-muted">{n.body}</p>
+                <div className="bento animate-dropdown absolute right-0 top-11 z-30 flex max-h-[75vh] w-80 max-w-[92vw] flex-col overflow-hidden sm:w-96">
+                  <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-bold">Notifications</p>
+                      {(notifSum.data?.unread_notifications || 0) > 0 && (
+                        <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold text-brand">
+                          {notifSum.data.unread_notifications} new
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        playSound("save");
+                        await api("/notifications/read", { method: "POST" }).catch(() => {});
+                        notifs.reload();
+                        notifSum.reload();
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-subtle px-2.5 py-1 text-[11px] font-semibold text-foreground transition hover:bg-hover-bg"
+                      title="Mark all notifications as read"
+                    >
+                      <CheckCheck size={12} /> Mark all read
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1 border-b border-border bg-subtle/40 px-3 py-2 text-[11px]">
+                    {(
+                      [
+                        ["all", "All"],
+                        ["unread", `Unread (${notifSum.data?.unread_notifications || 0})`],
+                        ["messages", `Unread Msgs (${notifSum.data?.total_unread_messages || 0})`],
+                      ] as const
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          playSound("tab");
+                          setNotifTab(id);
+                        }}
+                        className={`cursor-pointer rounded-full px-2.5 py-1 font-semibold transition ${
+                          notifTab === id ? "bg-foreground text-card" : "text-muted hover:text-foreground"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto">
+                    {notifTab === "messages" ? (
+                      <div className="space-y-2 p-3 text-xs">
+                        <Link
+                          href="/messages?channel=whatsapp"
+                          onClick={() => setMenu("")}
+                          className="flex items-center justify-between rounded-xl border border-border bg-card p-3 transition hover:bg-subtle"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="grid h-8 w-8 place-items-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                              <MessageSquare size={14} />
+                            </span>
+                            <div>
+                              <p className="font-semibold">WhatsApp Unread</p>
+                              <p className="text-[11px] text-muted">
+                                {notifSum.data?.unread_whatsapp_chats || 0} conversation(s) awaiting reply
+                              </p>
+                            </div>
+                          </div>
+                          <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                            {notifSum.data?.unread_whatsapp || 0}
+                          </span>
+                        </Link>
+                        {me.data?.show_instagram !== false && (
+                          <Link
+                            href="/messages?channel=instagram"
+                            onClick={() => setMenu("")}
+                            className="flex items-center justify-between rounded-xl border border-border bg-card p-3 transition hover:bg-subtle"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span className="grid h-8 w-8 place-items-center rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                                <MessageCircle size={14} />
+                              </span>
+                              <div>
+                                <p className="font-semibold">Instagram Unread</p>
+                                <p className="text-[11px] text-muted">
+                                  {notifSum.data?.unread_instagram_chats || 0} DM thread(s) unread
+                                </p>
+                              </div>
+                            </div>
+                            <span className="rounded-full bg-rose-600 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                              {notifSum.data?.unread_instagram || 0}
+                            </span>
+                          </Link>
+                        )}
+                        {(notifSum.data?.due_soon_tasks || 0) > 0 && (
+                          <Link
+                            href="/reminders"
+                            onClick={() => setMenu("")}
+                            className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-amber-900 transition hover:bg-amber-100/70 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200"
+                          >
+                            <div>
+                              <p className="font-semibold">Tasks due soon / overdue</p>
+                              <p className="text-[11px] opacity-80">Click to open Tasks &amp; Reminders</p>
+                            </div>
+                            <span className="rounded-full bg-amber-600 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                              {notifSum.data.due_soon_tasks}
+                            </span>
+                          </Link>
+                        )}
                       </div>
-                    ))
-                  ) : (
-                    <p className="p-8 text-center text-muted">No notifications</p>
-                  )}
+                    ) : (() => {
+                      const list = (notifs.data || []).filter((n) => (notifTab === "unread" ? !n.read_at : true));
+                      if (!list.length) {
+                        return (
+                          <p className="p-8 text-center text-xs text-muted">
+                            {notifTab === "unread" ? "All caught up — no unread notifications" : "No notifications"}
+                          </p>
+                        );
+                      }
+                      return list.map((n) => {
+                        const isUnread = !n.read_at;
+                        return (
+                          <div
+                            key={n.id}
+                            className={`flex items-start justify-between gap-2 border-b border-border p-3 text-xs last:border-0 transition ${
+                              isUnread ? "bg-brand/[0.04]" : "opacity-75"
+                            }`}
+                          >
+                            <div
+                              className="min-w-0 flex-1 cursor-pointer"
+                              onClick={async () => {
+                                if (isUnread) {
+                                  await api(`/notifications/${n.id}/read`, { method: "PATCH" }).catch(() => {});
+                                  notifs.reload();
+                                  notifSum.reload();
+                                }
+                                if (n.link) {
+                                  setMenu("");
+                                  router.push(n.link);
+                                }
+                              }}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                {isUnread && <span className="h-2 w-2 shrink-0 rounded-full bg-brand" />}
+                                <b className="truncate text-foreground">{n.title}</b>
+                              </div>
+                              {n.body && <p className="mt-0.5 text-[11px] leading-snug text-muted">{n.body}</p>}
+                            </div>
+                            {isUnread && (
+                              <button
+                                type="button"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  playSound("click");
+                                  await api(`/notifications/${n.id}/read`, { method: "PATCH" }).catch(() => {});
+                                  notifs.reload();
+                                  notifSum.reload();
+                                }}
+                                title="Mark as read"
+                                aria-label="Mark notification as read"
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground transition hover:bg-subtle"
+                              >
+                                <Check size={11} /> Read
+                              </button>
+                            )}
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
                 </div>
               )}
             </div>

@@ -18,6 +18,17 @@ const METHOD_LABEL: Record<string, string> = {
   android_sim: "Android SIM",
 };
 
+const OUTCOME_BADGE: Record<string, string> = {
+  connected: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  answered: "border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300",
+  "no answer": "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  no_answer: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  busy: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300",
+  missed: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  failed: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
+  voicemail: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+};
+
 export default function Calls() {
   const [range, setRange] = useState("30d");
   const [page, setPage] = useState(0);
@@ -35,9 +46,9 @@ export default function Calls() {
   const r = rq(range);
   const s = useApi<any>("/calls/summary?" + r);
   const methods = useApi<any>("/calls/methods");
-  const dialHist = useApi<any>(logTab === "dial_history" ? `/calls/dial?page=${dialPage}` : null);
+  const dialHist = useApi<any>(logTab === "dial_history" ? `/calls/dial?page=${dialPage}&limit=15` : null);
   const l = useApi<any>(
-    `/calls?${r}&page=${page}${out ? "&outcome=" + encodeURIComponent(out) : ""}${dir ? "&direction=" + encodeURIComponent(dir) : ""}${method ? "&method=" + encodeURIComponent(method) : ""}`
+    `/calls?${r}&page=${page}&limit=15${out ? "&outcome=" + encodeURIComponent(out) : ""}${dir ? "&direction=" + encodeURIComponent(dir) : ""}${method ? "&method=" + encodeURIComponent(method) : ""}`
   );
 
   const sd = s.data || { total: "—", outbound: 0, inbound: 0, connected: "—", connectRate: 0, missed: "—", talk: 0, recordings: "—", leads_called: "—", trend: [], agents: [], geo: [] };
@@ -191,6 +202,8 @@ export default function Calls() {
               </select>
             </div>
             <Table
+              serverPaginated
+              pageKey={page}
               cols={["Time", "Lead", "Agent", "Method", "Direction", "Outcome", "Duration", "Recording / AI"]}
               empty="No calls match. Click Call on any lead or sync from your Android app."
               rows={(l.data?.data || []).map((c: any) => [
@@ -212,7 +225,7 @@ export default function Calls() {
                   )}
                 </div>,
                 c.direction,
-                <span key="o" className="chip">{c.outcome}</span>,
+                <span key="o" className={`chip capitalize ${OUTCOME_BADGE[String(c.outcome || "").toLowerCase()] || ""}`}>{c.outcome}</span>,
                 dur(c.duration_sec),
                 <div key="rec" className="flex min-w-[200px] flex-wrap items-center gap-1.5">
                   {c.has_recording ? <AudioPlayer id={c.id} /> : null}
@@ -285,11 +298,13 @@ export default function Calls() {
                 </div>,
               ])}
             />
-            <Pager page={page} total={l.data?.total || 0} per={50} set={setPage} />
+            <Pager page={page} total={l.data?.total || 0} per={15} set={setPage} />
           </>
         ) : (
           <>
             <Table
+              serverPaginated
+              pageKey={dialPage}
               cols={["Time", "Number", "Contact", "Device", "Requested By", "Status", "Reason"]}
               empty="No Click-to-Call commands sent yet."
               rows={(dialHist.data?.data || []).map((c: any) => [
@@ -302,7 +317,7 @@ export default function Calls() {
                 <span key="rs" className="text-xs text-muted">{c.reason || "—"}</span>,
               ])}
             />
-            <Pager page={dialPage} total={dialHist.data?.total || 0} per={25} set={setDialPage} />
+            <Pager page={dialPage} total={dialHist.data?.total || 0} per={15} set={setDialPage} />
           </>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { Router } from "express"; import { q, one, rows, wrap, bad, logActivity, normPhone } from "../util.js"; import { sendText, sendMedia, listTemplates } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { isR2Configured, createUploadPresignedUrl } from "../storage.js"; import { recomputeLeadScore } from "../scoring.js"; import { need } from "../auth.js"; import { invalidateTenantCache } from "../redis.js";
+import express, { Router } from "express"; import { q, one, rows, wrap, bad, logActivity, normPhone } from "../util.js"; import { sendText, sendMedia, uploadMediaBuffer, listTemplates } from "../integrations/whatsapp.js"; import { ai } from "../integrations/ai.js"; import { isR2Configured, createUploadPresignedUrl, uploadObjectBuffer } from "../storage.js"; import { recomputeLeadScore } from "../scoring.js"; import { need } from "../auth.js"; import { invalidateTenantCache } from "../redis.js";
 const r = Router();
 r.get("/conversations", wrap(async (req, res) => { const cat = req.query.category; const p = [req.user.tid]; let w = ""; if (cat && cat !== "all") { p.push(cat); w = " AND category=$2"; } if (req.query.q) { p.push(`%${req.query.q}%`); w += ` AND (m.wa_number ILIKE $${p.length} OR l.name ILIKE $${p.length})`; }
   res.json(await rows(`SELECT DISTINCT ON (m.wa_number) m.wa_number, m.body last_body, m.created_at last_at, m.direction, m.category, l.id lead_id, l.name lead_name,
@@ -12,6 +12,9 @@ r.post("/send", wrap(async (req, res) => { const { to, body } = req.body; if (!t
   const m = await one("INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,wa_message_id,sent_by,is_read) VALUES($1,$2,$3,'out',$4,$5,$6,true) RETURNING *", [req.user.tid, lead?.id, to, body, id, req.user.uid]); if (lead) { await logActivity(req.user.tid, lead.id, req.user.uid, "whatsapp", "WhatsApp sent", body); await recomputeLeadScore(req.user.tid, lead.id); } else { await invalidateTenantCache(req.user.tid); } res.json(m); }));
 const ALLOWED_WA_MEDIA_MIME = new Set([
   "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
   "image/jpeg",
   "image/png",
   "image/webp",
@@ -19,29 +22,52 @@ const ALLOWED_WA_MEDIA_MIME = new Set([
   "audio/mp4",
   "audio/ogg",
   "audio/aac",
+  "audio/wav",
   "video/mp4",
 ]);
+const mediaKindFromMime = (m) => (m.startsWith("image/") ? "image" : m.startsWith("audio/") ? "audio" : m.startsWith("video/") ? "video" : "document");
 r.post("/upload-media", wrap(async (req, res) => {
   const { filename = "brochure.pdf", content_type = "application/pdf" } = req.body || {};
   const mime = String(content_type).split(";")[0].trim().toLowerCase();
-  if (!ALLOWED_WA_MEDIA_MIME.has(mime)) throw bad("Unsupported media content_type (allowed: PDF, JPG/PNG/WebP, MP3/M4A/OGG/AAC, MP4)", 400);
+  if (!ALLOWED_WA_MEDIA_MIME.has(mime)) throw bad("Unsupported media content_type (allowed: PDF/DOC/TXT, JPG/PNG/WebP, MP3/M4A/OGG/AAC/WAV, MP4)", 400);
   if (!isR2Configured()) throw bad("Object storage is not configured (set AWS_* or R2_* env vars)", 412);
   res.status(201).json(await createUploadPresignedUrl({ tenantId: req.user.tid, filename, contentType: mime }));
 }));
+r.post(
+  "/upload-file",
+  express.raw({ type: "*/*", limit: "25mb" }),
+  wrap(async (req, res) => {
+    const filename = String(req.query.filename || req.headers["x-file-name"] || "attachment.pdf").slice(0, 120);
+    const mime = String(req.query.content_type || req.headers["content-type"] || "application/octet-stream").split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_WA_MEDIA_MIME.has(mime)) {
+      throw bad("Unsupported file type (allowed: PDF/DOC/TXT, JPG/PNG/WebP, MP3/M4A/OGG/AAC/WAV, MP4)", 400);
+    }
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) throw bad("Empty file upload", 400);
+    const kind = mediaKindFromMime(mime);
+    if (isR2Configured()) {
+      const stored = await uploadObjectBuffer({ tenantId: req.user.tid, folder: "whatsapp", filename, contentType: mime, buffer: buf });
+      return res.status(201).json({ ok: true, storage: "s3", type: kind, mime, filename, ...stored });
+    }
+    const media_id = await uploadMediaBuffer(req.user.tid, { buffer: buf, filename, contentType: mime });
+    res.status(201).json({ ok: true, storage: "whatsapp", type: kind, mime, filename, media_id, url: null, size: buf.length });
+  })
+);
 r.post("/send-media", wrap(async (req, res) => {
-  const { to, type = "document", url, caption = "", filename = "" } = req.body || {};
-  if (!to || !url) throw bad("to and url are required");
-  const id = await sendMedia(req.user.tid, to, { type, url, caption, filename }).catch(async (e) => {
-    await q("INSERT INTO whatsapp_messages(tenant_id,wa_number,direction,body,media_url,media_type,status,error,sent_by,is_read) VALUES($1,$2,'out',$3,$4,$5,'failed',$6,$7,true)", [req.user.tid, to, caption || filename || `[${type}]`, url, type, e.message, req.user.uid]);
+  const { to, type = "document", url, media_id, caption = "", filename = "" } = req.body || {};
+  if (!to || (!url && !media_id)) throw bad("to and url (or media_id) are required");
+  const mediaRef = url || `wa-media:${media_id}`;
+  const id = await sendMedia(req.user.tid, to, { type, url, media_id, caption, filename }).catch(async (e) => {
+    await q("INSERT INTO whatsapp_messages(tenant_id,wa_number,direction,body,media_url,media_type,status,error,sent_by,is_read) VALUES($1,$2,'out',$3,$4,$5,'failed',$6,$7,true)", [req.user.tid, to, caption || filename || `[${type}]`, mediaRef, type, e.message, req.user.uid]);
     throw e;
   });
   const lead = await one("SELECT id FROM leads WHERE tenant_id=$1 AND regexp_replace(phone,'\\D','','g')=regexp_replace($2,'\\D','','g') AND deleted_at IS NULL LIMIT 1", [req.user.tid, to]);
   const m = await one(
     "INSERT INTO whatsapp_messages(tenant_id,lead_id,wa_number,direction,body,media_url,media_type,wa_message_id,sent_by,is_read) VALUES($1,$2,$3,'out',$4,$5,$6,$7,$8,true) RETURNING *",
-    [req.user.tid, lead?.id, to, caption || filename || `[${type}]`, url, type, id, req.user.uid]
+    [req.user.tid, lead?.id, to, caption || filename || `[${type}]`, mediaRef, type, id, req.user.uid]
   );
   if (lead) {
-    await logActivity(req.user.tid, lead.id, req.user.uid, "whatsapp", `WhatsApp ${type} sent`, caption || url);
+    await logActivity(req.user.tid, lead.id, req.user.uid, "whatsapp", `WhatsApp ${type} sent`, caption || filename || mediaRef);
     await recomputeLeadScore(req.user.tid, lead.id);
   } else {
     await invalidateTenantCache(req.user.tid);

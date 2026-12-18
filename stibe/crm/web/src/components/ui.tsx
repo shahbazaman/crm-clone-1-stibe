@@ -257,65 +257,133 @@ export function RangeBar({ value, onChange, options = ["today", "yesterday", "7d
 
 export const rq = (r: string) => (r.startsWith("from=") ? r : "range=" + r);
 
-export function Table({ cols, rows, empty = "Nothing here yet.", onRow, loading = false }: { cols: string[]; rows: ReactNode[][]; empty?: string; onRow?: (i: number) => void; loading?: boolean }) {
+export function Table({
+  cols,
+  rows,
+  empty = "Nothing here yet.",
+  onRow,
+  loading = false,
+  serverPaginated = false,
+  pageKey,
+}: {
+  cols: string[];
+  rows: ReactNode[][];
+  empty?: string;
+  onRow?: (i: number) => void;
+  loading?: boolean;
+  serverPaginated?: boolean;
+  pageKey?: number | string;
+}) {
+  const [clientPage, setClientPage] = useState(0);
+  const per = 15;
+  const maxPage = Math.max(0, Math.ceil(rows.length / per) - 1);
+  const safeClientPage = Math.min(clientPage, maxPage);
+  const visibleRows = !serverPaginated && rows.length > per ? rows.slice(safeClientPage * per, (safeClientPage + 1) * per) : rows;
+  const springKey = serverPaginated ? (pageKey ?? rows.length) : safeClientPage;
+
+  useEffect(() => {
+    if (clientPage > maxPage) setClientPage(0);
+  }, [clientPage, maxPage]);
+
   return (
-    <div className="bento animate-bento-reveal w-full overflow-hidden">
-      {/* Desktop / Tablet: responsive wrapped table fitting 100% of container without horizontal scroll */}
-      <table className="hidden w-full table-auto border-collapse md:table">
-        <thead>
-          <tr>{cols.map((c, idx) => <th key={`${c}-${idx}`} className="th">{c}</th>)}</tr>
-        </thead>
-        <tbody>
-          {loading && !rows.length
-            ? Array.from({ length: 6 }).map((_, i) => (
-                <tr key={`sk-${i}`} className="border-b border-border/40">
-                  {cols.map((c, j) => (
-                    <td key={c + j} className="td">
-                      <div className="h-4 w-24 animate-pulse rounded bg-subtle/80" />
-                    </td>
-                  ))}
-                </tr>
-              ))
-            : rows.map((r, i) => (
-                <tr
-                  key={i}
-                  onClick={() => onRow?.(i)}
-                  className={`transition-colors duration-150 ${onRow ? "cursor-pointer hover:bg-subtle/90" : "hover:bg-subtle/40"}`}
-                >
-                  {r.map((c, j) => <td key={j} className="td">{c}</td>)}
-                </tr>
-              ))}
-        </tbody>
-      </table>
-      {/* Mobile: stacked card rows so zero horizontal scroll ever occurs */}
-      <div className="divide-y divide-border md:hidden">
-        {rows.map((r, i) => (
-          <div
-            key={i}
-            onClick={() => onRow?.(i)}
-            className={`space-y-1.5 p-3 text-xs ${onRow ? "cursor-pointer active:bg-subtle" : ""}`}
-          >
-            {r.map((c, j) => (
-              <div key={j} className="flex items-start justify-between gap-3">
-                <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">{cols[j] || "Item"}</span>
-                <div className="min-w-0 text-right font-medium">{c}</div>
+    <div className="space-y-2.5">
+      <div className="bento animate-bento-reveal w-full overflow-hidden">
+        {/* Desktop / Tablet: responsive wrapped table fitting 100% of container without horizontal scroll */}
+        <table className="hidden w-full table-auto border-collapse md:table">
+          <thead>
+            <tr>{cols.map((c, idx) => <th key={`${c}-${idx}`} className="th">{c}</th>)}</tr>
+          </thead>
+          <tbody key={springKey} className="animate-table-spring">
+            {loading && !rows.length
+              ? Array.from({ length: 6 }).map((_, i) => (
+                  <tr key={`sk-${i}`} className="border-b border-border/40">
+                    {cols.map((c, j) => (
+                      <td key={c + j} className="td">
+                        <div className="h-4 w-24 animate-pulse rounded bg-subtle/80" />
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              : visibleRows.map((r, i) => {
+                  const realIdx = !serverPaginated && rows.length > per ? safeClientPage * per + i : i;
+                  return (
+                    <tr
+                      key={realIdx}
+                      onClick={() => onRow?.(realIdx)}
+                      className={`transition-colors duration-150 ${onRow ? "cursor-pointer hover:bg-subtle/90" : "hover:bg-subtle/40"}`}
+                    >
+                      {r.map((c, j) => <td key={j} className="td">{c}</td>)}
+                    </tr>
+                  );
+                })}
+          </tbody>
+        </table>
+        {/* Mobile: stacked card rows so zero horizontal scroll ever occurs */}
+        <div key={`mob-${springKey}`} className="animate-table-spring divide-y divide-border md:hidden">
+          {visibleRows.map((r, i) => {
+            const realIdx = !serverPaginated && rows.length > per ? safeClientPage * per + i : i;
+            return (
+              <div
+                key={realIdx}
+                onClick={() => onRow?.(realIdx)}
+                className={`space-y-1.5 p-3 text-xs ${onRow ? "cursor-pointer active:bg-subtle" : ""}`}
+              >
+                {r.map((c, j) => (
+                  <div key={j} className="flex items-start justify-between gap-3">
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">{cols[j] || "Item"}</span>
+                    <div className="min-w-0 text-right font-medium">{c}</div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ))}
+            );
+          })}
+        </div>
+
+        {!loading && !rows.length && <Empty text={empty} />}
       </div>
 
-      {!loading && !rows.length && <Empty text={empty} />}
+      {!serverPaginated && rows.length > per && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+          <span>{`${safeClientPage * per + 1}–${Math.min(rows.length, (safeClientPage + 1) * per)} of ${rows.length.toLocaleString()}`}</span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!safeClientPage}
+              onClick={() => {
+                playSound("click");
+                setClientPage((p) => Math.max(0, p - 1));
+              }}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={(safeClientPage + 1) * per >= rows.length}
+              onClick={() => {
+                playSound("click");
+                setClientPage((p) => p + 1);
+              }}
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-export const Pager = ({ page, total, per, set }: { page: number; total: number; per: number; set: (n: number) => void }) => (
-  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-    <span>{total ? `${page * per + 1}–${Math.min(total, (page + 1) * per)} of ${total.toLocaleString()}` : "0 results"}</span>
-    <div className="flex gap-2">
-      <button className="btn btn-ghost" disabled={!page} onClick={() => set(page - 1)}>Prev</button>
-      <button className="btn btn-ghost" disabled={(page + 1) * per >= total} onClick={() => set(page + 1)}>Next</button>
+export const Pager = ({ page, total, per = 15, set }: { page: number; total: number; per?: number; set: (n: number) => void }) => {
+  if (total <= 15) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+      <span>{total ? `${page * per + 1}–${Math.min(total, (page + 1) * per)} of ${total.toLocaleString()}` : "0 results"}</span>
+      <div className="flex gap-2">
+        <button type="button" className="btn btn-ghost" disabled={!page} onClick={() => { playSound("click"); set(page - 1); }}>Previous</button>
+        <button type="button" className="btn btn-ghost" disabled={(page + 1) * per >= total} onClick={() => { playSound("click"); set(page + 1); }}>Next</button>
+      </div>
     </div>
-  </div>
-);
+  );
+};

@@ -29,7 +29,7 @@ function Tasks() {
   const query = new URLSearchParams({
     status,
     page: String(page),
-    limit: "25",
+    limit: "15",
     ...(overdue && { filter: "overdue" }),
     ...(type && { type }),
     ...(assigned && { assigned }),
@@ -104,6 +104,8 @@ function Tasks() {
       </div>
 
       <Table
+        serverPaginated
+        pageKey={page}
         cols={["Reminder", "Related To", "Due", "Status", "Assigned", ""]}
         empty="No reminders."
         rows={(r.data?.data || []).map((x: any) => [
@@ -129,7 +131,7 @@ function Tasks() {
           ),
         ])}
       />
-      <Pager page={page} total={r.data?.total || 0} per={25} set={setPage} />
+      <Pager page={page} total={r.data?.total || 0} per={15} set={setPage} />
 
       <Modal open={m} onClose={() => setM(false)} title="New Reminder">
         <ErrorBox msg={err} />

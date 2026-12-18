@@ -34,6 +34,32 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return j;
 }
 
+export async function uploadFile<T = any>(path: string, file: File): Promise<T> {
+  const mime = file.type || "application/octet-stream";
+  const sep = path.includes("?") ? "&" : "?";
+  const url = `${API}${path}${sep}filename=${encodeURIComponent(file.name)}&content_type=${encodeURIComponent(mime)}`;
+  const r = await fetch(url, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": mime,
+      "X-File-Name": file.name,
+      "X-Requested-With": "fetch",
+    },
+    body: file,
+  });
+  if (r.status === 401) {
+    CACHE.clear();
+    if (typeof localStorage !== "undefined") localStorage.removeItem("stibe_token");
+    location.href = "/login";
+    throw new Error("Session expired");
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || "Upload failed"), { status: r.status });
+  CACHE.clear();
+  return j;
+}
+
 export function useApi<T = any>(path: string | null) {
   const cached = path ? (CACHE.get(path) as T | undefined) ?? null : null;
   const [data, setData] = useState<T | null>(cached);

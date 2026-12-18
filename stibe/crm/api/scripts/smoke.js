@@ -531,4 +531,41 @@ const meVis = await call("GET", A + "/me");
 ok("PUT /settings/channels updates Mail/Sheets/Other flags independently in /me", chVisUpd.s === 200 && meVis.j.channels?.show_instagram === true && meVis.j.channels?.show_email === false && meVis.j.channels?.show_sheets === true && meVis.j.channels?.show_other === false, meVis.j?.channels);
 await call("PUT", A + "/settings/channels", { show_instagram: true, show_email: true, show_sheets: true, show_other: true });
 
+// Lead address field + search + export
+const addrLead = await call("POST", A + "/leads", { name: "Visa Applicant", phone: "+919876508881", address: "MG Road Ernakulam 682016", city: "Kochi", state: "Kerala" });
+ok("POST /leads saves address cleanly", addrLead.s === 201 && addrLead.j.address === "MG Road Ernakulam 682016", addrLead.j);
+const addrSearch = await call("GET", A + "/leads?q=Ernakulam");
+ok("GET /leads?q matches address", addrSearch.s === 200 && addrSearch.j.data?.some((x) => x.id === addrLead.j.id), addrSearch.j);
+const expRes = await fetch(base + A + "/leads/export", { headers: { Authorization: "Bearer " + tok } });
+const expCsv = await expRes.text();
+ok("GET /leads/export includes address header", expRes.status === 200 && expCsv.split("\n")[0].includes("address"), expCsv.split("\n")[0]);
+
+// Near-due task notification, summary unread counts, single mark-as-read & mark-all-read
+const soonIso = new Date(Date.now() + 25 * 60_000).toISOString();
+const soonRem = await call("POST", A + "/reminders", { title: "Call UAE Applicant Soon", due_at: soonIso, assigned_to: impAdminId });
+ok("POST /reminders near-due creates task", soonRem.s === 201 && Boolean(soonRem.j.id), soonRem.j);
+const nSum = await call("GET", A + "/notifications/summary");
+ok("GET /notifications/summary detects due_soon_tasks & unread", nSum.s === 200 && nSum.j.due_soon_tasks >= 1 && nSum.j.unread_notifications >= 1 && typeof nSum.j.total_unread_messages === "number", nSum.j);
+const nList = await call("GET", A + "/notifications");
+const soonNotif = (nList.j || []).find((x) => String(x.title || "").includes("Call UAE Applicant Soon"));
+ok("GET /notifications surfaces Task due soon alert", Boolean(soonNotif), nList.j);
+const markOne = await call("PATCH", A + `/notifications/${soonNotif.id}/read`);
+ok("PATCH /notifications/:id/read marks single notification read", markOne.s === 200 && markOne.j.ok === true, markOne.j);
+const unreadList = await call("GET", A + "/notifications?unread=1");
+ok("GET /notifications?unread=1 excludes read notification", unreadList.s === 200 && !unreadList.j.some((x) => x.id === soonNotif.id), unreadList.j);
+const markAll = await call("POST", A + "/notifications/read");
+const nSumAfter = await call("GET", A + "/notifications/summary");
+ok("POST /notifications/read marks all notifications read", markAll.s === 200 && nSumAfter.j.unread_notifications === 0, nSumAfter.j);
+
+// Local device file upload & channel attachment persistence
+const upRes = await fetch(base + A + "/channels/email/upload-file?filename=visa-checklist.pdf&content_type=application/pdf", {
+  method: "POST",
+  headers: { Authorization: "Bearer " + tok, "Content-Type": "application/pdf" },
+  body: Buffer.from("%PDF-1.4\n%test\n"),
+});
+const upJson = await upRes.json();
+ok("POST /channels/email/upload-file accepts local device bytes", upRes.status === 201 && upJson.ok === true && upJson.filename === "visa-checklist.pdf" && (Boolean(upJson.contentBase64) || Boolean(upJson.url)), upJson);
+const attNote = await call("POST", A + "/channels/sheets/send", { lead_id: mailLead.id, body: "Checklist attached", attachments: [{ filename: "visa-checklist.pdf", contentType: "application/pdf", type: "document", size: 16 }] });
+ok("POST /channels/sheets/send persists attachments metadata", attNote.s === 201 && attNote.j.attachments?.length === 1, attNote.j);
+
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

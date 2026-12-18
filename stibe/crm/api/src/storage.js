@@ -61,6 +61,38 @@ export function buildRecordingKey(tenantId, filename = "call.m4a") {
   return `tenants/${tenantId}/calls/${datePart}/${crypto.randomUUID()}-${safeExt}`;
 }
 
+export function buildMediaKey(tenantId, folder = "media", filename = "file.bin") {
+  const safeExt = String(filename).replace(/[^a-zA-Z0-9._-]/g, "_").slice(-48) || "file.bin";
+  const datePart = new Date().toISOString().slice(0, 10);
+  return `tenants/${tenantId}/${folder}/${datePart}/${crypto.randomUUID()}-${safeExt}`;
+}
+
+export async function createDownloadPresignedUrl({ key, expiresIn = 604800 }) {
+  const client = getS3Client();
+  const c = cfg();
+  if (!client || !key) return null;
+  if (c.publicUrl) return `${c.publicUrl}/${key}`;
+  const cmd = new GetObjectCommand({ Bucket: c.bucket, Key: key });
+  return await getSignedUrl(client, cmd, { expiresIn: Math.min(604800, Math.max(60, Number(expiresIn) || 604800)) });
+}
+
+export async function uploadObjectBuffer({ tenantId, folder = "media", filename = "file.bin", contentType = "application/octet-stream", buffer }) {
+  const client = getS3Client();
+  const c = cfg();
+  if (!client) return null;
+  const key = buildMediaKey(tenantId, folder, filename);
+  await client.send(
+    new PutObjectCommand({
+      Bucket: c.bucket,
+      Key: key,
+      Body: buffer,
+      ContentType: contentType,
+    })
+  );
+  const url = await createDownloadPresignedUrl({ key, expiresIn: 604800 });
+  return { key, recording_key: key, url, content_type: contentType, size: buffer.length };
+}
+
 export async function createUploadPresignedUrl({ tenantId, filename, contentType = "audio/mp4", expiresIn = 900 }) {
   const client = getS3Client();
   const c = cfg();

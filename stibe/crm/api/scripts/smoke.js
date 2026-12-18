@@ -8,7 +8,7 @@ import { encrypt, decrypt } from "../src/crypto.js";
 import { assertJwtSecret, invalidateTenantAuthCache } from "../src/auth.js";
 import { parseFirebaseServiceAccount, buildDialPushMessage } from "../src/integrations/pushService.js";
 import { normalizeSttLanguage, isWhisperHallucination, buildGroqCandidateModels } from "../src/integrations/ai.js";
-import { sniffAudioContainer, validateIngestAudio } from "../src/audio.js";
+import { sniffAudioContainer, validateIngestAudio, normalizeAudioFilename, mergeChunkTranscripts, PROVIDER_AUDIO_LIMITS } from "../src/audio.js";
 import {
   parseVerbatimTranscriptOutput,
   formatCompactTranscript,
@@ -530,5 +530,22 @@ const chVisUpd = await call("PUT", A + "/settings/channels", { show_email: false
 const meVis = await call("GET", A + "/me");
 ok("PUT /settings/channels updates Mail/Sheets/Other flags independently in /me", chVisUpd.s === 200 && meVis.j.channels?.show_instagram === true && meVis.j.channels?.show_email === false && meVis.j.channels?.show_sheets === true && meVis.j.channels?.show_other === false, meVis.j?.channels);
 await call("PUT", A + "/settings/channels", { show_instagram: true, show_email: true, show_sheets: true, show_other: true });
+
+// Step A.2: Audio container sniffing, corruption rejection, .opus->.ogg normalization & chunk overlap merge
+const oggBuf = Buffer.concat([Buffer.from("OggS\x00\x02", "ascii"), Buffer.alloc(64, 0)]);
+const oggSniff = sniffAudioContainer(oggBuf);
+ok("sniffAudioContainer identifies OGG/Opus voice notes", oggSniff?.ext === "ogg" && oggSniff?.mimeType === "audio/ogg", oggSniff);
+ok("normalizeAudioFilename maps .opus to Whisper-safe .ogg", normalizeAudioFilename("voice.opus", "ogg") === "voice.ogg", normalizeAudioFilename("voice.opus", "ogg"));
+ok("PROVIDER_AUDIO_LIMITS documents Groq 24MB chunk guard", PROVIDER_AUDIO_LIMITS.groq.maxBytes === 24 * 1024 * 1024 && PROVIDER_AUDIO_LIMITS.groq.formats.has("ogg"), PROVIDER_AUDIO_LIMITS.groq);
+
+let corruptErr = null;
+try { await validateIngestAudio(Buffer.from("not-valid-audio-bytes-here-1234567890")); } catch (e) { corruptErr = e; }
+ok("validateIngestAudio rejects corrupted payload as nonRetryable bad_audio", corruptErr?.code === "bad_audio" && corruptErr?.nonRetryable === true, corruptErr?.code);
+
+const mergedChunks = mergeChunkTranscripts([
+  { offsetSec: 0, text: "Hello sir please check your admission status today", isoLanguage: "en", segments: [{ start_sec: 1, end_sec: 5, text: "Hello sir" }], tokens: { promptTokens: 10, outputTokens: 5, thoughtsTokens: 0, totalTokens: 15 } },
+  { offsetSec: 595, text: "check your admission status today and send documents", isoLanguage: "en", segments: [{ start_sec: 2, end_sec: 6, text: "send documents" }], tokens: { promptTokens: 12, outputTokens: 6, thoughtsTokens: 0, totalTokens: 18 } },
+]);
+ok("mergeChunkTranscripts offsets timestamps and deduplicates overlap words", mergedChunks.text === "Hello sir please check your admission status today and send documents" && mergedChunks.segments[1].start_sec === 597 && mergedChunks.tokens.totalTokens === 33, mergedChunks);
 
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

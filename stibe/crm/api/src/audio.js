@@ -7,10 +7,11 @@ import { parseBuffer, parseFile } from "music-metadata";
 
 const execFileAsync = promisify(execFile);
 
-const CONTAINER_MIMES = {
+export const CONTAINER_MIMES = {
   wav: "audio/wav",
   aiff: "audio/aiff",
   ogg: "audio/ogg",
+  opus: "audio/ogg",
   flac: "audio/flac",
   "3gp": "audio/3gpp",
   m4a: "audio/mp4",
@@ -25,6 +26,40 @@ const CONTAINER_MIMES = {
   ac3: "audio/ac3",
   aac: "audio/aac",
   mp3: "audio/mpeg",
+};
+
+/** Documented provider audio container & upload limits used for validation and chunking decisions. */
+export const PROVIDER_AUDIO_LIMITS = {
+  groq: {
+    formats: new Set(["flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "wav", "webm"]),
+    maxBytes: 24 * 1024 * 1024, // 25 MB hard Groq Whisper API cap minus 1 MB multipart overhead
+    chunkDurationSec: 600,
+    overlapSec: 5,
+  },
+  openai: {
+    formats: new Set(["flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "wav", "webm"]),
+    maxBytes: 24 * 1024 * 1024,
+    chunkDurationSec: 600,
+    overlapSec: 5,
+  },
+  gemini: {
+    formats: new Set(["wav", "mp3", "aiff", "aac", "ogg", "flac", "m4a", "mp4", "webm"]),
+    maxBytes: 95 * 1024 * 1024,
+    chunkDurationSec: 1800,
+    overlapSec: 5,
+  },
+  openrouter: {
+    formats: new Set(["flac", "wav", "mp3", "mpeg", "ogg", "m4a", "mp4"]),
+    maxBytes: 18 * 1024 * 1024,
+    chunkDurationSec: 600,
+    overlapSec: 5,
+  },
+  self_hosted: {
+    formats: new Set(["wav", "flac", "mp3", "m4a", "mp4", "ogg", "webm", "aac", "3gp", "amr"]),
+    maxBytes: 95 * 1024 * 1024,
+    chunkDurationSec: 1200,
+    overlapSec: 5,
+  },
 };
 
 const WMA_GUID = Buffer.from([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c]);
@@ -49,11 +84,9 @@ export function sniffAudioContainer(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
   const head = buffer.subarray(0, 65_536);
 
-  // RIFF....WAVE
   if (head.length >= 12 && head.toString("ascii", 0, 4) === "RIFF" && head.toString("ascii", 8, 12) === "WAVE") {
     return { ext: "wav", mimeType: CONTAINER_MIMES.wav };
   }
-  // FORM....AIFF / FORM....AIFC
   if (
     head.length >= 12 &&
     head.toString("ascii", 0, 4) === "FORM" &&
@@ -86,7 +119,6 @@ export function sniffAudioContainer(buffer) {
   }
   if (head[0] === 0x0b && head[1] === 0x77) return { ext: "ac3", mimeType: CONTAINER_MIMES.ac3 };
 
-  // Skip leading 0x00 padding bytes, then check ID3 or MPEG/ADTS sync word.
   let off = 0;
   while (off < head.length && head[off] === 0x00) off++;
   if (off + 3 <= head.length && head.toString("ascii", off, off + 3) === "ID3") {
@@ -99,12 +131,26 @@ export function sniffAudioContainer(buffer) {
   return null;
 }
 
-/** Stage 0: Size limit, magic-byte sniffing, music-metadata duration parse, and max duration guard. */
+/** Verify decodable stream when duration metadata is absent and ffmpeg is installed. */
+async function probeStreamWithFfmpeg(filePath) {
+  if (!(await hasFfmpeg())) return true;
+  try {
+    await execFileAsync("ffmpeg", ["-v", "error", "-i", filePath, "-t", "5", "-f", "null", "-"], {
+      timeout: 12_000,
+      maxBuffer: 512 * 1024,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Stage 0: Size limit, magic-byte sniffing, corruption check, metadata duration parse, and max duration guard. */
 export async function validateIngestAudio(buffer, { maxUploadMb, maxDurationMin, hintedDurationSec = 0 } = {}) {
   const maxMb = Number(maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 500);
   const maxMin = Number(maxDurationMin ?? process.env.MAX_DURATION_MIN ?? 240);
 
-  if (!Buffer.isBuffer(buffer) || buffer.length < 16) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 32) {
     throw Object.assign(new Error("Audio recording is empty or corrupted"), {
       status: 400,
       nonRetryable: true,
@@ -125,7 +171,7 @@ export async function validateIngestAudio(buffer, { maxUploadMb, maxDurationMin,
     parsedMeta = await parseBuffer(buffer).catch(() => null);
     const container = String(parsedMeta?.format?.container || "").toLowerCase();
     if (!container) {
-      throw Object.assign(new Error("Unsupported or unrecognized audio file format"), {
+      throw Object.assign(new Error("Unsupported or corrupted audio file format"), {
         status: 400,
         nonRetryable: true,
         code: "bad_audio",
@@ -145,6 +191,16 @@ export async function validateIngestAudio(buffer, { maxUploadMb, maxDurationMin,
       await fs.writeFile(f, buffer);
       const m = await parseFile(f, { duration: true }).catch(() => null);
       durationSec = Number(m?.format?.duration || 0);
+      if (!durationSec) {
+        const decodable = await probeStreamWithFfmpeg(f);
+        if (!decodable) {
+          throw Object.assign(new Error("Audio file is corrupted or has no decodable audio stream"), {
+            status: 400,
+            nonRetryable: true,
+            code: "bad_audio",
+          });
+        }
+      }
     } finally {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     }
@@ -161,7 +217,7 @@ export async function validateIngestAudio(buffer, { maxUploadMb, maxDurationMin,
   }
 
   return {
-    ext: sniffed.ext,
+    ext: sniffed.ext === "opus" ? "ogg" : sniffed.ext,
     mimeType: sniffed.mimeType,
     durationSec: durationSec > 0 ? Math.round(durationSec * 100) / 100 : 0,
     bytes: buffer.length,
@@ -169,18 +225,58 @@ export async function validateIngestAudio(buffer, { maxUploadMb, maxDurationMin,
 }
 
 /**
- * Stage 1: Zero-cost local single-threaded FFmpeg preprocessing into normalized 16 kHz mono FLAC.
- * Safely falls back to raw buffer if disabled, missing, timed out (>45s), fails, or < 256 bytes.
+ * Normalize upload filename so Whisper HTTP endpoints accept valid OGG/Opus or container extensions.
+ * Original R2/Neon Storage files remain untouched for playback.
  */
-export async function enhanceCallAudio(buffer, { filename = "call.m4a", mimeType = "audio/mp4", ext = "m4a" } = {}) {
+export function normalizeAudioFilename(filename = "call.m4a", ext = "m4a") {
+  const stem = path.parse(String(filename || "call")).name || "call";
+  const cleanExt = ext === "opus" ? "ogg" : ext || "m4a";
+  return `${stem}.${cleanExt}`;
+}
+
+/**
+ * Stage 1: Zero-cost local single-threaded FFmpeg DSP normalization into 16 kHz mono FLAC,
+ * with automatic overlap splitting when size exceeds provider upload limits (e.g. Groq 25 MB).
+ */
+export async function prepareAudioForTranscription(
+  buffer,
+  {
+    filename = "call.m4a",
+    mimeType = "audio/mp4",
+    ext = "m4a",
+    durationSec = 0,
+    maxProviderBytes = 24 * 1024 * 1024,
+    chunkDurationSec = 600,
+    overlapSec = 5,
+  } = {}
+) {
   const denoiseEnabled = process.env.AUDIO_DENOISE_ENABLED !== "false";
   const trimSilence = process.env.AUDIO_TRIM_SILENCE !== "false";
+  const safeRawName = normalizeAudioFilename(filename, ext);
+
+  const rawFallback = () => ({
+    chunks: [
+      {
+        index: 0,
+        offsetSec: 0,
+        durationSec: durationSec || 0,
+        buffer,
+        filename: safeRawName,
+        mimeType,
+        ext,
+      },
+    ],
+    enhanced: false,
+    chunked: false,
+    ext,
+    preparedDurationSec: durationSec || 0,
+  });
 
   if (!denoiseEnabled || !Buffer.isBuffer(buffer) || buffer.length < 256) {
-    return { buffer, filename, mimeType, enhanced: false };
+    return rawFallback();
   }
   if (!(await hasFfmpeg())) {
-    return { buffer, filename, mimeType, enhanced: false };
+    return rawFallback();
   }
 
   const filterChain = trimSilence
@@ -217,22 +313,220 @@ export async function enhanceCallAudio(buffer, { filename = "call.m4a", mimeType
         "5",
         outFlac,
       ],
-      { timeout: 45_000, maxBuffer: 1024 * 1024 }
+      { timeout: 60_000, maxBuffer: 1024 * 1024 }
     );
+
     const flacBuf = await fs.readFile(outFlac);
-    if (flacBuf.length >= 256) {
+    if (flacBuf.length < 256) return rawFallback();
+
+    const meta = await parseFile(outFlac, { duration: true }).catch(() => null);
+    const flacDurSec = Number(meta?.format?.duration || durationSec || 0);
+    const stem = path.parse(safeRawName).name || "call";
+
+    if (flacBuf.length <= maxProviderBytes) {
       return {
-        buffer: flacBuf,
-        filename: `${path.parse(filename).name || "call"}.flac`,
-        mimeType: "audio/flac",
+        chunks: [
+          {
+            index: 0,
+            offsetSec: 0,
+            durationSec: flacDurSec,
+            buffer: flacBuf,
+            filename: `${stem}.flac`,
+            mimeType: "audio/flac",
+            ext: "flac",
+          },
+        ],
         enhanced: true,
+        chunked: false,
+        ext: "flac",
+        preparedDurationSec: flacDurSec,
+      };
+    }
+
+    // Long recording exceeding provider max upload size -> split into overlapping mono 16kHz FLAC segments
+    const effectiveDur = flacDurSec > 0 ? flacDurSec : Math.ceil(flacBuf.length / 22_000);
+    let stepSpan = Math.max(60, Math.min(chunkDurationSec, Math.floor((effectiveDur * maxProviderBytes * 0.8) / flacBuf.length)));
+    const safeOverlap = Math.min(overlapSec, Math.floor(stepSpan / 4));
+    const stepAdvance = Math.max(30, stepSpan - safeOverlap);
+
+    const chunks = [];
+    let offset = 0;
+    let idx = 0;
+    while (offset < effectiveDur) {
+      const segDur = Math.min(stepSpan, effectiveDur - offset);
+      if (segDur < 0.5 && idx > 0) break;
+      const chunkPath = path.join(dir, `chunk-${idx}.flac`);
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-threads",
+          "1",
+          "-ss",
+          offset.toFixed(2),
+          "-t",
+          segDur.toFixed(2),
+          "-i",
+          outFlac,
+          "-c:a",
+          "flac",
+          "-compression_level",
+          "5",
+          chunkPath,
+        ],
+        { timeout: 30_000, maxBuffer: 512 * 1024 }
+      );
+      const cBuf = await fs.readFile(chunkPath);
+      if (cBuf.length >= 256) {
+        chunks.push({
+          index: idx,
+          offsetSec: Math.round(offset * 100) / 100,
+          durationSec: Math.round(segDur * 100) / 100,
+          buffer: cBuf,
+          filename: `${stem}-part${idx + 1}.flac`,
+          mimeType: "audio/flac",
+          ext: "flac",
+        });
+      }
+      if (offset + segDur >= effectiveDur) break;
+      offset += stepAdvance;
+      idx++;
+    }
+
+    if (chunks.length) {
+      return {
+        chunks,
+        enhanced: true,
+        chunked: chunks.length > 1,
+        ext: "flac",
+        preparedDurationSec: effectiveDur,
       };
     }
   } catch {
-    // Safe fallback to original raw audio.
+    // Safe fallback to original raw audio when ffmpeg preprocessing fails.
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 
-  return { buffer, filename, mimeType, enhanced: false };
+  return rawFallback();
+}
+
+/** Backwards-compatible single-buffer helper preserved for existing imports. */
+export async function enhanceCallAudio(buffer, opts = {}) {
+  const prep = await prepareAudioForTranscription(buffer, opts);
+  const first = prep.chunks[0];
+  return {
+    buffer: first.buffer,
+    filename: first.filename,
+    mimeType: first.mimeType,
+    enhanced: prep.enhanced,
+  };
+}
+
+function normWord(w) {
+  return String(w || "")
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]/gu, "")
+    .trim();
+}
+
+/**
+ * Trim overlapping boundary words between two consecutive audio chunk transcripts
+ * using longest suffix-prefix token match over up to 12 tokens.
+ */
+function dedupeOverlapPrefix(prevText, nextText) {
+  const aWords = String(prevText || "").trim().split(/\s+/).filter(Boolean);
+  const bWords = String(nextText || "").trim().split(/\s+/).filter(Boolean);
+  if (!aWords.length || !bWords.length) return String(nextText || "").trim();
+
+  const maxCheck = Math.min(12, aWords.length, bWords.length);
+  for (let len = maxCheck; len >= 2; len--) {
+    let matches = 0;
+    for (let i = 0; i < len; i++) {
+      const aw = normWord(aWords[aWords.length - len + i]);
+      const bw = normWord(bWords[i]);
+      if (aw && aw === bw) matches++;
+    }
+    if (matches === len) {
+      return bWords.slice(len).join(" ").trim();
+    }
+  }
+  return bWords.join(" ").trim();
+}
+
+/** Merge ordered chunk transcription outputs: offset timestamps and deduplicate overlap windows. */
+export function mergeChunkTranscripts(chunkResults = []) {
+  if (!Array.isArray(chunkResults) || !chunkResults.length) {
+    return {
+      text: "",
+      segments: [],
+      turns: [],
+      isoLanguage: "",
+      tokens: { promptTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 },
+    };
+  }
+  if (chunkResults.length === 1) {
+    const r = chunkResults[0];
+    return {
+      text: String(r.text || "").trim(),
+      segments: r.segments || [],
+      turns: r.turns || [],
+      isoLanguage: r.isoLanguage || "",
+      tokens: r.tokens || { promptTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 },
+    };
+  }
+
+  let mergedText = "";
+  const allSegments = [];
+  const allTurns = [];
+  const langWeights = new Map();
+  const tokens = { promptTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 };
+
+  for (const item of chunkResults) {
+    const offset = Number(item.offsetSec || 0);
+    const trimmed = mergedText ? dedupeOverlapPrefix(mergedText, item.text || "") : String(item.text || "").trim();
+    if (trimmed) mergedText = mergedText ? `${mergedText} ${trimmed}` : trimmed;
+
+    if (item.isoLanguage && item.isoLanguage !== "unknown") {
+      langWeights.set(item.isoLanguage, (langWeights.get(item.isoLanguage) || 0) + (item.text?.length || 1));
+    }
+
+    for (const seg of item.segments || []) {
+      const start_sec = Math.round((Number(seg.start_sec || 0) + offset) * 100) / 100;
+      const end_sec = Math.round((Number(seg.end_sec || 0) + offset) * 100) / 100;
+      if (allSegments.length && start_sec < allSegments[allSegments.length - 1].end_sec - 0.5) continue;
+      allSegments.push({ ...seg, start_sec, end_sec });
+    }
+    for (const turn of item.turns || []) {
+      allTurns.push({
+        ...turn,
+        start_sec: turn.start_sec != null ? Math.round((Number(turn.start_sec) + offset) * 100) / 100 : undefined,
+        end_sec: turn.end_sec != null ? Math.round((Number(turn.end_sec) + offset) * 100) / 100 : undefined,
+      });
+    }
+
+    if (item.tokens) {
+      tokens.promptTokens += Number(item.tokens.promptTokens || 0);
+      tokens.outputTokens += Number(item.tokens.outputTokens || 0);
+      tokens.thoughtsTokens += Number(item.tokens.thoughtsTokens || 0);
+      tokens.totalTokens += Number(item.tokens.totalTokens || 0);
+    }
+  }
+
+  let bestLang = "";
+  let bestWeight = -1;
+  for (const [k, w] of langWeights.entries()) {
+    if (w > bestWeight) {
+      bestLang = k;
+      bestWeight = w;
+    }
+  }
+
+  return {
+    text: mergedText.trim(),
+    segments: allSegments,
+    turns: allTurns,
+    isoLanguage: bestLang,
+    tokens,
+  };
 }

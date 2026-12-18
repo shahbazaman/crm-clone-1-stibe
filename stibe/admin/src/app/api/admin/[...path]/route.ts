@@ -4,6 +4,50 @@ export const runtime = "nodejs"; export const dynamic = "force-dynamic";
 const WEAK_SECRETS = new Set(["", "dev-secret-change-me", "change-me-in-production", "change-me-long-random", "replace-with-64-char-random-hex", "replace-with-another-64-char-random-hex"]);
 const SECRET = () => { const raw = (process.env.JWT_SECRET || "").trim(); if (process.env.NODE_ENV === "production" && (!raw || WEAK_SECRETS.has(raw) || raw.length < 16)) throw new Error("JWT_SECRET must be set to a strong secret in production"); return raw || "dev-secret-change-me"; }; const J = (d: any, s = 200) => NextResponse.json(d, { status: s }); const fail = (m: string, s = 400) => J({ error: m }, s);
 const STAGES: [string, string, string, string?][] = [["new_inquiry", "New Inquiry", "#3b82f6"], ["contact", "Contact", "#6366f1"], ["connected", "Connected", "#10b981"], ["not_connected", "Not Connected", "#f59e0b"], ["junk", "Junk", "#71717a", "lost"], ["demo_cancelled", "Demo Cancelled", "#ef4444", "lost"], ["missed_call", "Missed Call", "#f97316"], ["followup", "Followup", "#a5513f"], ["interested", "Interested", "#22c55e"], ["demo_registered", "Demo Registered", "#8b5cf6"], ["demo_scheduled", "Demo Scheduled", "#a855f7"], ["demo_success", "Demo Success", "#14b8a6"], ["not_interested", "Not Interested", "#a1a1aa", "lost"], ["closed", "Closed", "#16a34a", "won"], ["offline", "Offline", "#52525b"], ["hiring", "Hiring", "#0ea5e9"], ["not_qualified", "Not Qualified", "#dc2626", "lost"]];
+const DEFAULT_AUDIO_POLICY: any = {
+  transcription_order: ["groq", "openai", "gemini", "openrouter"],
+  translation_order: ["groq", "gemini", "openrouter"],
+  enabled_providers: { groq: true, openai: true, gemini: true, openrouter: true, self_hosted: false, libretranslate: false },
+  groq_stt_model: "whisper-large-v3-turbo",
+  groq_indic_model: "whisper-large-v3",
+  timeout_ms: 90_000,
+  max_retries: 2,
+  min_duration_sec: 10,
+  whisper_url: "",
+  whisper_model: "Systran/faster-whisper-large-v3",
+  whisper_api_key: "",
+  libretranslate_url: "",
+  libretranslate_api_key: "",
+};
+const STT_PROVIDERS = ["groq", "openai", "gemini", "openrouter", "self_hosted"];
+const TR_PROVIDERS = ["groq", "gemini", "openrouter", "libretranslate"];
+function normalizeAudioPolicyInput(raw: any, cur: any = {}) {
+  const clamp = (v: any, min: number, max: number, dflt: number) => Math.max(min, Math.min(max, Number.isFinite(Number(v)) ? Math.round(Number(v)) : dflt));
+  const mergeOrder = (arr: any, allowed: string[], dflt: string[]) => {
+    const clean = Array.isArray(arr) ? [...new Set(arr.map((x) => String(x || "").trim()).filter((x) => allowed.includes(x)))] : [];
+    for (const id of dflt) if (!clean.includes(id)) clean.push(id);
+    return clean;
+  };
+  const nextEn = { ...DEFAULT_AUDIO_POLICY.enabled_providers, ...(cur.enabled_providers || {}) };
+  if (raw.enabled_providers && typeof raw.enabled_providers === "object") {
+    for (const k of Object.keys(nextEn)) if (typeof raw.enabled_providers[k] === "boolean") nextEn[k] = raw.enabled_providers[k];
+  }
+  return {
+    transcription_order: mergeOrder(raw.transcription_order ?? cur.transcription_order, STT_PROVIDERS, DEFAULT_AUDIO_POLICY.transcription_order),
+    translation_order: mergeOrder(raw.translation_order ?? cur.translation_order, TR_PROVIDERS, DEFAULT_AUDIO_POLICY.translation_order),
+    enabled_providers: nextEn,
+    groq_stt_model: String(raw.groq_stt_model ?? cur.groq_stt_model ?? DEFAULT_AUDIO_POLICY.groq_stt_model).trim().slice(0, 80) || DEFAULT_AUDIO_POLICY.groq_stt_model,
+    groq_indic_model: String(raw.groq_indic_model ?? cur.groq_indic_model ?? DEFAULT_AUDIO_POLICY.groq_indic_model).trim().slice(0, 80) || DEFAULT_AUDIO_POLICY.groq_indic_model,
+    timeout_ms: clamp(raw.timeout_ms ?? cur.timeout_ms, 5000, 180000, DEFAULT_AUDIO_POLICY.timeout_ms),
+    max_retries: clamp(raw.max_retries ?? cur.max_retries, 1, 5, DEFAULT_AUDIO_POLICY.max_retries),
+    min_duration_sec: clamp(raw.min_duration_sec ?? cur.min_duration_sec, 0, 60, DEFAULT_AUDIO_POLICY.min_duration_sec),
+    whisper_url: String(raw.whisper_url ?? cur.whisper_url ?? "").trim().slice(0, 240),
+    whisper_model: String(raw.whisper_model ?? cur.whisper_model ?? DEFAULT_AUDIO_POLICY.whisper_model).trim().slice(0, 120) || DEFAULT_AUDIO_POLICY.whisper_model,
+    whisper_api_key: raw.whisper_api_key === "••••••" ? cur.whisper_api_key || "" : String(raw.whisper_api_key ?? cur.whisper_api_key ?? "").trim(),
+    libretranslate_url: String(raw.libretranslate_url ?? cur.libretranslate_url ?? "").trim().slice(0, 240),
+    libretranslate_api_key: raw.libretranslate_api_key === "••••••" ? cur.libretranslate_api_key || "" : String(raw.libretranslate_api_key ?? cur.libretranslate_api_key ?? "").trim(),
+  };
+}
 const log = (admin: any, action: string, entity: string, id: any, detail?: any) => q("INSERT INTO audit_log(tenant_id,user_name,action,entity,entity_id,changed_fields) VALUES($1,$2,$3,$4,$5,$6)", [detail?.tenant_id ?? null, "platform:" + admin.email, action, entity, id ? String(id) : null, detail ? JSON.stringify(detail) : null]);
 async function createTenant(b: any, hosting = "shared") {
   const c = await pool.connect(); try { await c.query("BEGIN"); if (!b.company_name || !b.slug || !b.admin_email || (b.admin_password || "").length < 10) throw new Error("company_name, slug, admin_email and a 10+ char admin_password are required");
@@ -89,7 +133,7 @@ async function handle(req: NextRequest, path: string[]) {
       }
       if (b === "indexes") return J(await rows("SELECT s.relname tbl, s.indexrelname name, pg_size_pretty(pg_relation_size(s.indexrelid)) size, s.idx_scan::int scans, i.indexdef FROM pg_stat_user_indexes s JOIN pg_indexes i ON i.indexname=s.indexrelname AND i.schemaname=s.schemaname ORDER BY s.idx_scan, pg_relation_size(s.indexrelid) DESC LIMIT 200"));
       if (b === "maintenance" && method === "POST") { const known = (await rows("SELECT relname FROM pg_stat_user_tables")).map((r) => r.relname); const t = body.table; if (t && !known.includes(t)) return fail("Unknown table"); const op = body.op; if (!["vacuum", "analyze", "reindex"].includes(op)) return fail("Unknown operation"); const ident = t ? `"${t}"` : ""; await q(op === "reindex" ? `REINDEX TABLE ${ident || "leads"}` : `${op === "vacuum" ? "VACUUM (ANALYZE)" : "ANALYZE"} ${ident}`); await log(admin, "DB Maintenance", "database", t || "all", { op }); return J({ ok: true }); } break; }
-    case "settings": { const key = b; if (!["integrations", "ai", "smtp", "razorpay", "meta", "cloudflare", "google"].includes(key)) return fail("Unknown settings group", 404);
+    case "settings": { const key = b; if (!["integrations", "ai", "audio_policy", "smtp", "razorpay", "meta", "cloudflare", "google"].includes(key)) return fail("Unknown settings group", 404);
       if (key === "smtp" && c2 === "test" && method === "POST") {
         const s = await platformCfg("smtp");
         const hasResend = Boolean(s.resend_api_key || ((s.host || "").toLowerCase().includes("resend") || String(s.password || "").startsWith("re_")) && s.password);
@@ -104,8 +148,41 @@ async function handle(req: NextRequest, path: string[]) {
           return fail(e?.message || "SMTP delivery failed", 502);
         }
       }
-      if (method === "GET") { const cfg = await platformCfg(key); return J(Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, /key|secret|token|password/i.test(k) && v ? "••••••" : v]))); }
-      if (method === "PUT") { const cur = await platformCfg(key); const next: any = { ...cur }; for (const [k, v] of Object.entries(body)) if (v !== "••••••") next[k] = v; await q("INSERT INTO platform_settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()", [key, JSON.stringify({ enc: encrypt(next) })]); await log(admin, "Settings Updated", "settings", key); return J({ ok: true }); } break; }
+      if (method === "GET") {
+        const cfg = key === "audio_policy" ? normalizeAudioPolicyInput({}, await platformCfg(key)) : await platformCfg(key);
+        return J(Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, /key|secret|token|password/i.test(k) && v ? "••••••" : v])));
+      }
+      if (method === "PUT") {
+        const cur = await platformCfg(key);
+        const next: any = key === "audio_policy" ? normalizeAudioPolicyInput(body, cur) : { ...cur };
+        if (key !== "audio_policy") for (const [k, v] of Object.entries(body)) if (v !== "••••••") next[k] = v;
+        await q("INSERT INTO platform_settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=now()", [key, JSON.stringify({ enc: encrypt(next) })]);
+        await log(admin, key === "audio_policy" ? "Audio Policy Updated" : "Settings Updated", "settings", key);
+        return J({ ok: true });
+      } break; }
+    case "ai-usage": {
+      if (b === "caps" && method === "PUT") {
+        const tid = String(body.tenant_id || "").trim();
+        if (!/^[0-9a-f-]{36}$/i.test(tid)) return fail("Valid tenant_id required", 400);
+        const clampCap = (v: any, min: number, max: number, dflt: number) => Math.max(min, Math.min(max, Number.isFinite(Number(v)) ? Math.round(Number(v)) : dflt));
+        const softCalls = clampCap(body.soft_calls_day, 10, 500000, 250);
+        const hardCalls = Math.max(softCalls, clampCap(body.hard_calls_day, 10, 500000, 400));
+        const softStt = clampCap(body.soft_stt_sec_day, 60, 864000, 1800);
+        const hardStt = Math.max(softStt, clampCap(body.hard_stt_sec_day, 60, 864000, 3600));
+        const val = { soft_calls_day: softCalls, hard_calls_day: hardCalls, soft_stt_sec_day: softStt, hard_stt_sec_day: hardStt };
+        await q("INSERT INTO tenant_settings(tenant_id,key,value) VALUES($1,'ai_limits',$2) ON CONFLICT (tenant_id,key) DO UPDATE SET value=$2, updated_at=now()", [tid, JSON.stringify(val)]);
+        await log(admin, "AI Caps Updated", "tenant", tid, { tenant_id: tid, ...val });
+        return J({ ok: true, tenant_id: tid, limits: val });
+      }
+      if (!b && method === "GET") {
+        const days = Math.max(1, Math.min(90, Number(sp.get("days")) || 30));
+        const summary = await one(`SELECT count(*)::int total_events, COALESCE(sum(cost_estimate_usd),0)::float total_cost_usd, COALESCE(round(sum(audio_seconds)/60.0, 1),0)::float total_audio_minutes, COALESCE(sum(input_tokens + output_tokens),0)::bigint total_tokens, count(*) FILTER (WHERE status='failed')::int failed_events, count(*) FILTER (WHERE status='skipped')::int skipped_events FROM ai_usage_events WHERE created_at >= now() - make_interval(days => $1)`, [days]);
+        const by_provider = await rows(`SELECT operation, provider, model, count(*)::int calls, count(*) FILTER (WHERE status='success')::int succeeded, count(*) FILTER (WHERE status='failed')::int failed, count(*) FILTER (WHERE status='skipped')::int skipped, COALESCE(sum(audio_seconds),0)::int audio_seconds, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_estimate_usd),0)::float cost_usd, COALESCE(round(avg(NULLIF(duration_ms,0))),0)::int avg_ms FROM ai_usage_events WHERE created_at >= now() - make_interval(days => $1) GROUP BY operation, provider, model ORDER BY cost_usd DESC, calls DESC`, [days]);
+        const tenants = await rows(`SELECT t.id tenant_id, t.company_name, t.slug, t.plan, t.status, COALESCE(d.ai_calls,0)::int today_ai_calls, COALESCE(d.ai_tokens,0)::int today_ai_tokens, COALESCE(d.stt_seconds,0)::int today_stt_seconds, COALESCE(e.window_calls,0)::int window_calls, COALESCE(e.window_audio_minutes,0)::float window_audio_minutes, COALESCE(e.window_cost_usd,0)::float window_cost_usd, COALESCE(e.failed_calls,0)::int failed_calls, ts.value custom_limits FROM tenants t LEFT JOIN tenant_usage_daily d ON d.tenant_id=t.id AND d.day=(now() AT TIME ZONE 'Asia/Kolkata')::date LEFT JOIN tenant_settings ts ON ts.tenant_id=t.id AND ts.key='ai_limits' LEFT JOIN LATERAL (SELECT count(*)::int window_calls, round(COALESCE(sum(audio_seconds),0)/60.0, 1) window_audio_minutes, COALESCE(sum(cost_estimate_usd),0) window_cost_usd, count(*) FILTER (WHERE status='failed')::int failed_calls FROM ai_usage_events ev WHERE ev.tenant_id=t.id AND ev.created_at >= now() - make_interval(days => $1)) e ON TRUE ORDER BY window_cost_usd DESC, today_ai_calls DESC, t.created_at DESC`, [days]);
+        return J({ days, summary, by_provider, tenants });
+      }
+      break;
+    }
     case "system": { const t0 = Date.now(); await q("SELECT 1"); const m = process.memoryUsage(); return J({ node: process.version, platform: `${os.platform()} ${os.arch()}`, uptime_sec: Math.round(process.uptime()), host_uptime_sec: Math.round(os.uptime()), memory_mb: { rss: Math.round(m.rss / 1048576), heap: Math.round(m.heapUsed / 1048576) }, load: os.loadavg(), cpus: os.cpus().length, db: { latency_ms: Date.now() - t0, pool_total: pool.totalCount, pool_idle: pool.idleCount, pool_waiting: pool.waitingCount }, redis: process.env.REDIS_URL ? "configured" : "not configured" }); }
   }
   return fail("Not found", 404);

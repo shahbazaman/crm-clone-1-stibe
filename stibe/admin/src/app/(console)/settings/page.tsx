@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { PageHeader, Card, Field, Tabs, Loading, PasswordInput } from "@/components/ui";
+import AudioPolicyPanel from "@/components/AudioPolicyPanel";
 import { useApi, api } from "@/lib/api";
 
 const G: Record<string, { title: string; note: string; fields: [string, string][] }> = {
@@ -72,8 +73,17 @@ export default function S() {
   return (
     <>
       <PageHeader title="Settings" sub="Platform configuration (secrets are encrypted at rest)" />
-      <Tabs value={g} onChange={setG} tabs={Object.entries(G).map(([id, x]) => ({ id, label: x.title }))} />
-      {!data ? (
+      <Tabs
+        value={g}
+        onChange={setG}
+        tabs={[
+          ...Object.entries(G).map(([id, x]) => ({ id, label: x.title })),
+          { id: "audio_policy", label: "Audio & AI Routing" },
+        ]}
+      />
+      {g === "audio_policy" ? (
+        <AudioPolicyPanel />
+      ) : !data ? (
         <Loading />
       ) : (
         <Card title={c.title}>

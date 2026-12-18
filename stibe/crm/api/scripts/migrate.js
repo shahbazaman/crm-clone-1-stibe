@@ -42,9 +42,18 @@ function splitSqlStatements(sql) {
   return out;
 }
 
+const tStart = Date.now();
+console.log("[migrate] connecting to database...");
 const client = await pool.connect();
 try {
-  await client.query(fs.readFileSync(path.join(dir, "schema.sql"), "utf8"));
+  await client.query("SET lock_timeout = '8000'; SET statement_timeout = '30000';").catch(() => {});
+  const regCheck = await client.query("SELECT to_regclass('public._migrations') AS m, to_regclass('public.tenants') AS t");
+  if (!regCheck.rows[0]?.m || !regCheck.rows[0]?.t) {
+    console.log("[migrate] initializing base schema.sql...");
+    await client.query(fs.readFileSync(path.join(dir, "schema.sql"), "utf8"));
+  } else {
+    await client.query("CREATE TABLE IF NOT EXISTS _migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now())");
+  }
   const files = fs.existsSync(dir)
     ? fs.readdirSync(dir).filter((x) => /^\d+.*\.sql$/.test(x)).sort()
     : [];
@@ -116,8 +125,9 @@ try {
   } else {
     console.log("index health: 0 invalid indexes");
   }
-  console.log("schema ready");
+  console.log(`schema ready (${Date.now() - tStart}ms)`);
 } finally {
   client.release();
-  await pool.end();
+  await Promise.race([pool.end(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
 }
+process.exit(0);

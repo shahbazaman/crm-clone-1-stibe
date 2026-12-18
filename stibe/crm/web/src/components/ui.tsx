@@ -15,9 +15,13 @@ function flattenActionNodes(node: ReactNode): ReactNode[] {
       walk((n.props as any).children);
       return;
     }
-    if (isValidElement(n) && n.type === "div" && typeof (n.props as any).className === "string" && (n.props as any).className.includes("flex")) {
-      walk((n.props as any).children);
-      return;
+    if (isValidElement(n) && n.type === "div" && typeof (n.props as any).className === "string") {
+      const cls = (n.props as any).className;
+      // Only unwrap pure wrapper flex containers; keep segmented toggles, bordered pills, and input wrappers intact
+      if (/\bflex\b/.test(cls) && !cls.includes("inline-flex") && !cls.includes("border") && !cls.includes("relative")) {
+        walk((n.props as any).children);
+        return;
+      }
     }
     out.push(n);
   };
@@ -26,7 +30,12 @@ function flattenActionNodes(node: ReactNode): ReactNode[] {
 }
 
 export const PageHeader = ({ title, sub, actions }: { title: string; sub?: string; actions?: ReactNode }) => {
-  const items = actions ? flattenActionNodes(actions) : [];
+  const isCustomToolbar =
+    isValidElement(actions) &&
+    actions.type === "div" &&
+    typeof (actions.props as any)?.className === "string" &&
+    (actions.props as any).className.includes("toolbar-custom");
+  const items = !isCustomToolbar && actions ? flattenActionNodes(actions) : [];
   const splitRows = items.length > 4;
   const half = splitRows ? Math.ceil(items.length / 2) : items.length;
   const row1 = items.slice(0, half);
@@ -39,12 +48,14 @@ export const PageHeader = ({ title, sub, actions }: { title: string; sub?: strin
         <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">{title}</h1>
         {sub && <p className="mt-0.5 text-xs text-muted sm:text-sm">{sub}</p>}
       </div>
-      {items.length > 0 && (
+      {isCustomToolbar ? (
+        actions
+      ) : items.length > 0 ? (
         <div className="flex flex-col gap-2">
           <div className={rowCls(row1.length)}>{row1}</div>
           {row2.length > 0 && <div className={rowCls(row2.length)}>{row2}</div>}
         </div>
-      )}
+      ) : null}
     </div>
   );
 };

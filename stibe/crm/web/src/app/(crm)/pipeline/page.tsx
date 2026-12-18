@@ -148,21 +148,18 @@ export default function Pipeline() {
         title="Pipeline"
         sub={`${total.toLocaleString()} leads · ${stages.length} stages`}
         actions={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative w-full sm:w-60">
-              <Search
-                size={14}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-              />
+          <div className="toolbar-custom flex w-full flex-wrap items-center gap-2.5 lg:w-auto lg:justify-end">
+            <div className="relative flex h-9 min-w-[200px] flex-1 items-center rounded-full border border-border bg-card px-3 shadow-xs focus-within:border-focus-ring focus-within:ring-2 focus-within:ring-focus-ring/20 sm:w-64 sm:flex-none">
+              <Search size={14} className="mr-2 shrink-0 text-muted" />
               <input
-                className="input !h-9 w-full !rounded-full bg-card !pl-9 !pr-3 text-xs shadow-xs"
+                className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted"
                 placeholder="Search leads in pipeline…"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
             </div>
 
-            <div className="inline-flex h-9 items-center gap-0.5 rounded-full border border-border bg-subtle/80 p-1 shadow-xs">
+            <div className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-full border border-border bg-subtle/80 p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -199,7 +196,7 @@ export default function Pipeline() {
 
             <button
               type="button"
-              className="btn btn-brand h-9 px-4 text-xs"
+              className="btn btn-brand h-9 shrink-0 px-4 text-xs"
               onClick={() => {
                 playSound("click");
                 setAdd(true);

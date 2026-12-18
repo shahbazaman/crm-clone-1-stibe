@@ -82,9 +82,10 @@ v.use("/trash", trash); v.use("/team", team); v.use("/settings", settings); v.us
 v.use("/search", search); v.use("/notifications", notif); v.use("/work", work); v.use("/ai", enc); v.use("/enceladus", enc); v.use("/me", profile); v.use("/knowledge", knowledge);
 app.use("/api/v1/crm", v); app.use((_q, res) => res.status(404).json({ error: "Not found" }));
 if (process.argv[1]?.endsWith("index.js")) {
-  const port = process.env.PORT || 4000;
+  const port = Number(process.env.PORT || 4000);
+  console.log("[api] starting HTTP listener on port " + port + "...");
   startInProcessScheduler();
-  const server = app.listen(port, () => console.log("Naume CRM API on :" + port));
+  const server = app.listen(port, "0.0.0.0", () => console.log("Naume CRM API on :" + port));
 
   let closing = false;
   const shutdown = (sig) => {

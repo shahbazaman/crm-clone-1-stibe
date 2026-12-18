@@ -1,21 +1,39 @@
 import { z } from "zod";
 import { getIntegration, platform, getSetting, q, one } from "../util.js";
-import { enhanceCallAudio } from "../audio.js";
 import {
   withRetry,
   CALL1_SYSTEM_PROMPT,
   CALL1_USER_PROMPT,
   parseVerbatimTranscriptOutput,
-  normalizeIsoLang,
-  langLabelFromIso,
   CALL2_SCHEMA,
   normalizeCall2Raw,
-  TRANSLATION_SCHEMA,
   sanitizeSchemaForGemini,
   buildCall2SystemPrompt,
-  chunkSegmentsForTranslation,
   verifyPerformanceEvidence,
 } from "../intelligence.js";
+import {
+  DEFAULT_AUDIO_POLICY,
+  PROVIDER_PRICING_USD,
+  estimateOperationCostUsd,
+  resolveAudioPolicy,
+  normalizeSttLanguage,
+  detectTranscriptLanguage,
+  isWhisperHallucination,
+  recordUsageEvent,
+  transcribeWithProviders,
+  translateWithProviders,
+} from "./audioProviders.js";
+
+export {
+  DEFAULT_AUDIO_POLICY,
+  PROVIDER_PRICING_USD,
+  estimateOperationCostUsd,
+  resolveAudioPolicy,
+  normalizeSttLanguage,
+  detectTranscriptLanguage,
+  isWhisperHallucination,
+  recordUsageEvent,
+};
 
 const PLAN_AI_LIMITS = {
   basic: { soft_calls_day: 250, hard_calls_day: 400, soft_stt_sec_day: 1800, hard_stt_sec_day: 3600 },
@@ -49,7 +67,7 @@ async function checkAndNotifyAiCap(tid, isByok, kind = "ai") {
           ? "Daily transcription limit reached for your plan. Upgrade or configure your own Groq/OpenAI key in Settings."
           : "Daily AI assistant limit reached for your plan. Upgrade or configure your own AI key in Settings."
       ),
-      { status: 429 }
+      { status: 429, isPlanCap: true, nonRetryable: true }
     );
   }
   if (soft > 0 && used >= soft) {
@@ -217,7 +235,12 @@ async function callOpenAiCompat(url, apiKey, model, messages, { json, max, extra
     }),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
+  if (!r.ok) {
+    throw Object.assign(new Error(j.error?.message || `HTTP ${r.status}`), {
+      status: r.status,
+      nonRetryable: [400, 401, 402, 403, 404, 412, 413, 422].includes(r.status),
+    });
+  }
   const text = j.choices?.[0]?.message?.content || "";
   const tokens = Number(j.usage?.total_tokens || 0) || Math.ceil((JSON.stringify(messages).length + text.length) / 4);
   return { text, tokens };
@@ -629,58 +652,6 @@ export async function embedTexts(tid, texts = []) {
   return null;
 }
 
-const LANG_MAP = {
-  auto: { iso: "", label: "Auto-detect" },
-  ml: { iso: "ml", label: "Malayalam" },
-  malayalam: { iso: "ml", label: "Malayalam" },
-  en: { iso: "en", label: "English" },
-  english: { iso: "en", label: "English" },
-  hi: { iso: "hi", label: "Hindi" },
-  hindi: { iso: "hi", label: "Hindi" },
-  ta: { iso: "ta", label: "Tamil" },
-  tamil: { iso: "ta", label: "Tamil" },
-  ar: { iso: "ar", label: "Arabic" },
-  arabic: { iso: "ar", label: "Arabic" },
-  kn: { iso: "kn", label: "Kannada" },
-  kannada: { iso: "kn", label: "Kannada" },
-  te: { iso: "te", label: "Telugu" },
-  telugu: { iso: "te", label: "Telugu" },
-};
-
-export function normalizeSttLanguage(lang = "auto") {
-  const key = String(lang || "auto").trim().toLowerCase();
-  if (!key || key === "auto") return { iso: "", label: "Auto-detect" };
-  return LANG_MAP[key] || { iso: key.slice(0, 5), label: key.charAt(0).toUpperCase() + key.slice(1) };
-}
-
-function titleCaseLang(raw) {
-  if (!raw) return "Unknown";
-  const mapped = LANG_MAP[String(raw).trim().toLowerCase()];
-  if (mapped && mapped.label !== "Auto-detect") return mapped.label;
-  const s = String(raw).trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-const WHISPER_HALLUCINATION_RE =
-  /calls are mainly malayalam|verbatim phone call transcript|do not substitute tamil script|malayalam phone call transcript|thank you for watching|thanks for watching|please subscribe|subtitles by|amara\.org/i;
-
-const MALAYALAM_ANCHOR = "ഹലോ, നമസ്കാരം.";
-
-/** Detect known Whisper silence/prompt hallucinations or pathological repetition loops. */
-export function isWhisperHallucination(text = "") {
-  const s = String(text || "").trim();
-  if (!s) return true;
-  if (WHISPER_HALLUCINATION_RE.test(s)) return true;
-  const cleaned = s.replace(/[.,!?।\s]+/g, "");
-  if (cleaned === MALAYALAM_ANCHOR.replace(/[.,!?।\s]+/g, "")) return true;
-  const words = s.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length >= 10) {
-    const uniq = new Set(words);
-    if (uniq.size <= 2) return true;
-  }
-  return false;
-}
-
 function extractJsonObject(raw = "{}") {
   const s = String(raw || "{}").trim();
   const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -817,343 +788,201 @@ async function deleteGeminiFile(apiKey, fileName) {
   }).catch(() => {});
 }
 
-function normalizeWhisperUrl(rawUrl = "") {
-  const clean = String(rawUrl || "").trim().replace(/\/+$/, "");
-  if (!clean) return "";
-  return clean.endsWith("/v1/audio/transcriptions") ? clean : `${clean}/v1/audio/transcriptions`;
-}
-
-/** Transcribe audio via Stage 2 Hybrid Router (Self-Hosted Whisper, Gemini Plain-Text Multimodal, OpenRouter, or Cloud Whisper). */
-export async function transcribeAudio(tid, { buffer, filename = "call.m4a", mimeType = "audio/mp4", ext = "m4a", durationSec = 0, language = "auto" }) {
-  const c = await resolveAiConfig(tid);
-  await checkAndNotifyAiCap(tid, c.byok, "stt");
-
-  const langInfo = normalizeSttLanguage(language);
-  const whisperUrl = normalizeWhisperUrl(process.env.WHISPER_URL);
-  const whisperFallbackToGemini = process.env.WHISPER_FALLBACK_TO_GEMINI === "true";
-
-  // Stage 1: Zero-cost local FFmpeg noise removal & dynamic normalization to 16 kHz mono FLAC
-  const audio = await enhanceCallAudio(buffer, { filename, mimeType, ext });
-  const audioBuf = audio.buffer;
-  const audioName = audio.filename;
-  const audioMime = audio.mimeType;
-
-  const t0 = Date.now();
-  let lastErr;
-
-  // PATH A — Self-Hosted OpenAI-Compatible Whisper (when WHISPER_URL is set)
-  if (whisperUrl) {
-    const model = process.env.WHISPER_MODEL || "Systran/faster-whisper-large-v3";
-    const whisperKey = process.env.WHISPER_API_KEY || "";
-    try {
-      const wJson = await withRetry(async () => {
-        const fd = new FormData();
-        fd.append("file", new Blob([audioBuf], { type: audioMime }), audioName);
-        fd.append("model", model);
-        fd.append("response_format", "verbose_json");
-        fd.append("temperature", "0");
-        if (langInfo.iso) fd.append("language", langInfo.iso);
-        const headers = whisperKey ? { Authorization: `Bearer ${whisperKey}` } : {};
-        const r = await fetch(whisperUrl, {
-          method: "POST",
-          signal: AbortSignal.timeout(180_000),
-          headers,
-          body: fd,
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          throw Object.assign(new Error(j.error?.message || `Self-hosted Whisper HTTP ${r.status}`), { status: r.status });
-        }
-        return j;
-      });
-
-      const segments = Array.isArray(wJson.segments)
-        ? wJson.segments
-            .map((s) => ({
-              start_sec: Math.round(Number(s.start || 0) * 100) / 100,
-              end_sec: Math.round(Number(s.end || 0) * 100) / 100,
-              text: String(s.text || "").trim(),
-            }))
-            .filter((s) => s.text.length > 0 && !isWhisperHallucination(s.text))
-        : [];
-      const text = segments.length ? segments.map((s) => s.text).join("\n") : String(wJson.text || "").trim();
-      if (!text || isWhisperHallucination(text)) throw new Error("Empty or invalid Whisper transcript returned");
-      const isoLanguage = normalizeIsoLang(langInfo.iso || wJson.language || "en");
-      const estSec = Math.max(1, Math.round(Number(durationSec) || Number(wJson.duration || 0) || buffer.length / 4000));
-      await recordAiUsage(tid, {
-        sttCalls: 1,
-        sttSeconds: estSec,
-        meta: { prov: "self-hosted-whisper", model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
-      });
-      return {
-        text,
-        isoLanguage,
-        language: langLabelFromIso(isoLanguage),
-        segments,
-        turns: [],
-        provider: "self-hosted-whisper",
-        tokens: { promptTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 },
-      };
-    } catch (e) {
-      lastErr = e;
-      // Cost-safety guard: stay queued for retry unless WHISPER_FALLBACK_TO_GEMINI=true explicitly
-      if (!whisperFallbackToGemini) {
-        throw Object.assign(new Error(scrubSecrets(e?.message || "Self-hosted Whisper failed")), {
-          status: e?.status || 502,
-          code: e?.code,
-          nonRetryable: e?.nonRetryable,
-        });
-      }
-    }
-  }
-
-  // PATH B — Cloud Gemini Verbatim Plain-Text + OpenRouter / Cloud Whisper Fallbacks
-  const endpoints = [];
-  if (c.geminiKey) {
-    endpoints.push({ provider: "gemini-audio", type: "gemini", key: c.geminiKey, model: process.env.GEMINI_STT_MODEL || c.geminiModel || "gemini-2.5-flash" });
-  }
-  if (c.openrouterKey) {
-    endpoints.push({ provider: "openrouter-audio", type: "openrouter", key: c.openrouterKey, model: "google/gemini-2.5-flash" });
-  }
-  if (c.groqKey) {
-    const groqSttModel = !langInfo.iso || langInfo.iso === "ml" || langInfo.iso === "hi" ? "whisper-large-v3" : c.sttModel || "whisper-large-v3";
-    endpoints.push({
-      provider: "groq-whisper",
-      type: "whisper",
-      url: "https://api.groq.com/openai/v1/audio/transcriptions",
-      key: c.groqKey,
-      model: groqSttModel,
-    });
-  }
-  if (c.openaiKey) {
-    endpoints.push({
-      provider: "openai-whisper",
-      type: "whisper",
-      url: "https://api.openai.com/v1/audio/transcriptions",
-      key: c.openaiKey,
-      model: "whisper-1",
-    });
-  }
-
-  if (!endpoints.length) {
-    throw Object.assign(
-      new Error("Speech-to-text requires WHISPER_URL, a Gemini API key, OpenRouter API key, Groq API key, or OPENAI_API_KEY in AI Settings"),
-      { status: 412, nonRetryable: true }
-    );
-  }
-
-  const userLangHint = langInfo.iso
-    ? `\nHint: Caller selected ${langInfo.label} (${langInfo.iso}). Keep words strictly in spoken script.`
-    : "";
-
-  for (const ep of endpoints) {
-    try {
-      if (ep.type === "gemini") {
-        let uploadedFile = null;
-        try {
-          const audioPart =
-            audioBuf.length <= INLINE_AUDIO_CUTOFF_BYTES
-              ? { inlineData: { mimeType: audioMime || "audio/flac", data: audioBuf.toString("base64") } }
-              : await (async () => {
-                  uploadedFile = await withRetry(() => uploadAndPollGeminiFile(ep.key, audioBuf, audioMime || "audio/flac", audioName));
-                  return { fileData: { mimeType: audioMime || "audio/flac", fileUri: uploadedFile.uri } };
-                })();
-
-          const runGeminiCall1 = (promptText) =>
-            withRetry(() =>
+/** Run a single-provider structured JSON call strictly against the specified provider (no cross-provider leak). */
+async function callStructuredProviderJson(tid, { provider, model, apiKey, systemPrompt, userPrompt, zodSchema, geminiSchema, maxTokens = 4096, temperature = 0.2, timeoutMs = 30_000, maxRetries = 2 }) {
+  if (provider === "gemini") {
+    const candidates = [...new Set([model, "gemini-2.5-flash", "gemini-flash-latest"].filter(Boolean))];
+    let gemErr;
+    for (const gm of candidates) {
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const suffix = attempt === 1 ? "\nReturn ONLY valid JSON matching the schema." : "";
+          const j = await withRetry(
+            () =>
               callGeminiWithThinkingGuard(
-                ep.key,
-                ep.model,
+                apiKey,
+                gm,
                 (thinkingConfig) => ({
-                  systemInstruction: { parts: [{ text: CALL1_SYSTEM_PROMPT }] },
-                  contents: [{ role: "user", parts: [{ text: promptText + userLangHint }, audioPart] }],
+                  systemInstruction: { parts: [{ text: systemPrompt + suffix }] },
+                  contents: [{ role: "user", parts: [{ text: userPrompt }] }],
                   generationConfig: {
-                    responseMimeType: "text/plain",
-                    temperature: 0,
-                    maxOutputTokens: 65536,
+                    responseMimeType: "application/json",
+                    ...(attempt === 0 && geminiSchema ? { responseJsonSchema: geminiSchema } : {}),
+                    temperature,
+                    maxOutputTokens: maxTokens,
                     ...(thinkingConfig ? { thinkingConfig } : {}),
                   },
                 }),
-                120_000
-              )
-            );
-
-          let j = await runGeminiCall1(CALL1_USER_PROMPT);
-          let rawText = String(j.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
-          let tokens = extractGeminiTokens(j.usageMetadata);
-          if (!rawText) {
-            j = await runGeminiCall1("Transcribe the entire audio verbatim now.");
-            rawText = String(j.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
-            const t2 = extractGeminiTokens(j.usageMetadata);
-            tokens = {
-              promptTokens: tokens.promptTokens + t2.promptTokens,
-              outputTokens: tokens.outputTokens + t2.outputTokens,
-              thoughtsTokens: tokens.thoughtsTokens + t2.thoughtsTokens,
-              totalTokens: tokens.totalTokens + t2.totalTokens,
-            };
+                timeoutMs
+              ),
+            { maxAttempts: Math.max(1, Number(maxRetries || 2)) }
+          );
+          const raw = j.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+          const tokens = extractGeminiTokens(j.usageMetadata);
+          try {
+            return { parsed: zodSchema.parse(extractJsonObject(raw)), tokens };
+          } catch (err) {
+            if (attempt === 1) throw err;
           }
-          const parsed = parseVerbatimTranscriptOutput(rawText);
-          if (!parsed.text.trim()) throw new Error("Empty transcript returned");
-          const finalIso = langInfo.iso ? normalizeIsoLang(langInfo.iso) : parsed.isoLanguage;
-          const estSec = Math.max(1, Math.round(Number(durationSec) || buffer.length / 4000));
-          await recordAiUsage(tid, {
-            sttCalls: 1,
-            sttSeconds: estSec,
-            aiTokens: tokens.totalTokens,
-            meta: { prov: ep.provider, model: ep.model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
-          });
-          return {
-            text: parsed.text,
-            isoLanguage: finalIso,
-            language: langLabelFromIso(finalIso),
-            turns: parsed.turns,
-            segments: [],
-            provider: ep.provider,
-            tokens,
-          };
-        } finally {
-          if (uploadedFile?.name) await deleteGeminiFile(ep.key, uploadedFile.name);
         }
+      } catch (e) {
+        gemErr = e;
+        if (!isModelAccessErr(e) && e?.status !== 400) throw e;
       }
+    }
+    throw gemErr;
+  }
 
-      if (ep.type === "openrouter") {
-        const fmt = openRouterAudioFormat(audioMime, audioName);
-        const runOrCall1 = (promptText) =>
-          withRetry(async () => {
-            const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-              method: "POST",
-              signal: AbortSignal.timeout(120_000),
-              headers: {
-                Authorization: "Bearer " + ep.key,
-                "Content-Type": "application/json",
-                "HTTP-Referer": process.env.APP_URL || "https://naume-crm.vercel.app",
-                "X-Title": "Naume CRM",
-              },
-              body: JSON.stringify({
-                model: ep.model,
-                temperature: 0,
-                max_tokens: 16384,
-                messages: [
-                  { role: "system", content: CALL1_SYSTEM_PROMPT },
-                  {
-                    role: "user",
-                    content: [
-                      { type: "text", text: promptText + userLangHint },
-                      { type: "input_audio", input_audio: { data: audioBuf.toString("base64"), format: fmt } },
-                    ],
-                  },
-                ],
-              }),
-            });
-            const j = await r.json().catch(() => ({}));
-            if (!r.ok) {
-              throw Object.assign(new Error(j.error?.message || `OpenRouter STT HTTP ${r.status}`), { status: r.status });
-            }
-            return j;
-          });
+  const endpoint =
+    provider === "openrouter"
+      ? "https://openrouter.ai/api/v1/chat/completions"
+      : "https://api.groq.com/openai/v1/chat/completions";
+  const extraHeaders =
+    provider === "openrouter"
+      ? { "HTTP-Referer": process.env.APP_URL || "https://naume-crm.vercel.app", "X-Title": "Naume CRM" }
+      : {};
 
-        let j = await runOrCall1(CALL1_USER_PROMPT);
-        let rawText = String(j.choices?.[0]?.message?.content || "").trim();
-        if (!rawText) {
-          j = await runOrCall1("Transcribe the entire audio verbatim now.");
-          rawText = String(j.choices?.[0]?.message?.content || "").trim();
-        }
-        const parsed = parseVerbatimTranscriptOutput(rawText);
-        if (!parsed.text.trim()) throw new Error("Empty transcript returned");
-        const finalIso = langInfo.iso ? normalizeIsoLang(langInfo.iso) : parsed.isoLanguage;
-        const promptTokens = Number(j.usage?.prompt_tokens || 0);
-        const outputTokens = Number(j.usage?.completion_tokens || 0);
-        const estSec = Math.max(1, Math.round(Number(durationSec) || buffer.length / 4000));
-        await recordAiUsage(tid, {
-          sttCalls: 1,
-          sttSeconds: estSec,
-          aiTokens: promptTokens + outputTokens,
-          meta: { prov: ep.provider, model: ep.model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
-        });
-        return {
-          text: parsed.text,
-          isoLanguage: finalIso,
-          language: langLabelFromIso(finalIso),
-          turns: parsed.turns,
-          segments: [],
-          provider: ep.provider,
-          tokens: { promptTokens, outputTokens, thoughtsTokens: 0, totalTokens: promptTokens + outputTokens },
-        };
-      }
-
-      const sendWhisper = (forcedIso = "") =>
-        withRetry(async () => {
-          const fd = new FormData();
-          fd.append("file", new Blob([audioBuf], { type: audioMime }), audioName);
-          fd.append("model", forcedIso === "ml" && ep.provider === "groq-whisper" ? "whisper-large-v3" : ep.model);
-          fd.append("response_format", "verbose_json");
-          fd.append("temperature", "0");
-          if (forcedIso) fd.append("language", forcedIso);
-          if (forcedIso === "ml") fd.append("prompt", MALAYALAM_ANCHOR);
-          const r = await fetch(ep.url, {
-            method: "POST",
-            signal: AbortSignal.timeout(90_000),
-            headers: { Authorization: "Bearer " + ep.key },
-            body: fd,
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok) throw Object.assign(new Error(j.error?.message || `STT HTTP ${r.status}`), { status: r.status });
-          return j;
-        });
-
-      let finalJson = await sendWhisper(langInfo.iso);
-      const initialText = String(finalJson.text || "").trim();
-
-      const needsMlRetry =
-        !langInfo.iso &&
-        (isWhisperHallucination(initialText) ||
-          /[\u0B80-\u0BFF\u0900-\u097F\u0C80-\u0CFF\u0C00-\u0C7F]/.test(initialText));
-      if (needsMlRetry) {
-        const mlJson = await sendWhisper("ml").catch(() => null);
-        const mlText = String(mlJson?.text || "").trim();
-        if (mlText && !isWhisperHallucination(mlText) && (/[\u0D00-\u0D7F]/.test(mlText) || mlText.length > initialText.length)) {
-          finalJson = { ...mlJson, language: "Malayalam" };
-        }
-      }
-
-      const finalText = String(finalJson.text || "").trim();
-      if (!finalText || isWhisperHallucination(finalText)) {
-        throw new Error("Audio contained no recognizable speech or was drowned in background noise");
-      }
-
-      const segments = Array.isArray(finalJson.segments)
-        ? finalJson.segments
-            .map((s) => ({
-              start_sec: Math.round(Number(s.start || 0) * 100) / 100,
-              end_sec: Math.round(Number(s.end || 0) * 100) / 100,
-              text: String(s.text || "").trim(),
-            }))
-            .filter((s) => s.text && !isWhisperHallucination(s.text))
-        : [];
-      const isoLanguage = normalizeIsoLang(langInfo.iso || finalJson.language || "en");
-      const estSec = Math.max(1, Math.round(Number(durationSec) || Number(finalJson.duration || 0) || buffer.length / 4000));
-      await recordAiUsage(tid, {
-        sttCalls: 1,
-        sttSeconds: estSec,
-        meta: { prov: ep.provider, model: ep.model, enhanced: audio.enhanced, byok: c.byok, ms: Date.now() - t0 },
-      });
-      return {
-        text: finalText,
-        isoLanguage,
-        language: langLabelFromIso(isoLanguage),
-        segments,
-        turns: [],
-        provider: ep.provider,
-        tokens: { promptTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 },
-      };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const suffix = attempt === 1 ? "\nReturn ONLY valid JSON matching the schema." : "";
+    const reqMessages = [
+      { role: "system", content: systemPrompt + suffix },
+      { role: "user", content: userPrompt },
+    ];
+    let out;
+    const retryOpts = { maxAttempts: Math.max(1, Number(maxRetries || 2)) };
+    try {
+      out = await withRetry(
+        () => callOpenAiCompat(endpoint, apiKey, model, reqMessages, { json: true, max: maxTokens, extraHeaders, timeoutMs }),
+        retryOpts
+      );
     } catch (e) {
-      lastErr = e;
+      if (provider === "openrouter" && maxTokens > 450 && /more credits|max_tokens|afford|402/i.test(String(e?.message || ""))) {
+        out = await withRetry(
+          () => callOpenAiCompat(endpoint, apiKey, model, reqMessages, { json: true, max: Math.min(450, maxTokens), extraHeaders, timeoutMs }),
+          retryOpts
+        );
+      } else {
+        throw e;
+      }
+    }
+    const approxIn = Math.ceil((systemPrompt.length + userPrompt.length) / 4);
+    const approxOut = Math.ceil(String(out.text || "").length / 4);
+    const tokens = { promptTokens: approxIn, outputTokens: approxOut, thoughtsTokens: 0, totalTokens: approxIn + approxOut };
+    try {
+      return { parsed: zodSchema.parse(extractJsonObject(out.text)), tokens };
+    } catch (err) {
+      if (attempt === 1) throw err;
     }
   }
-  throw Object.assign(new Error(scrubSecrets(lastErr?.message || "Transcription failed")), {
-    status: lastErr?.status || 502,
-    code: lastErr?.code,
-    nonRetryable: lastErr?.nonRetryable,
+}
+
+async function runGeminiAudioChunk({ apiKey, model, chunk, langInfo, timeoutMs = 120_000 }) {
+  const audioBuf = chunk.buffer;
+  const audioMime = chunk.mimeType || "audio/flac";
+  const audioName = chunk.filename || "call.flac";
+  const userLangHint = langInfo.iso
+    ? `\nHint: Caller selected ${langInfo.label} (${langInfo.iso}). Keep words strictly in spoken script.`
+    : "";
+  let uploadedFile = null;
+  try {
+    const audioPart =
+      audioBuf.length <= INLINE_AUDIO_CUTOFF_BYTES
+        ? { inlineData: { mimeType: audioMime, data: audioBuf.toString("base64") } }
+        : await (async () => {
+            uploadedFile = await uploadAndPollGeminiFile(apiKey, audioBuf, audioMime, audioName);
+            return { fileData: { mimeType: audioMime, fileUri: uploadedFile.uri } };
+          })();
+
+    const j = await callGeminiWithThinkingGuard(
+      apiKey,
+      model,
+      (thinkingConfig) => ({
+        systemInstruction: { parts: [{ text: CALL1_SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts: [{ text: CALL1_USER_PROMPT + userLangHint }, audioPart] }],
+        generationConfig: {
+          responseMimeType: "text/plain",
+          temperature: 0,
+          maxOutputTokens: 65536,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+        },
+      }),
+      timeoutMs
+    );
+    const rawText = String(j.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+    const parsed = parseVerbatimTranscriptOutput(rawText);
+    if (!parsed.text.trim()) throw new Error("Empty transcript returned");
+    return {
+      offsetSec: chunk.offsetSec || 0,
+      text: parsed.text,
+      isoLanguage: langInfo.iso || parsed.isoLanguage,
+      segments: [],
+      turns: parsed.turns,
+      tokens: extractGeminiTokens(j.usageMetadata),
+    };
+  } finally {
+    if (uploadedFile?.name) await deleteGeminiFile(apiKey, uploadedFile.name);
+  }
+}
+
+async function runOpenRouterAudioChunk({ apiKey, model, chunk, langInfo, timeoutMs = 120_000 }) {
+  const fmt = openRouterAudioFormat(chunk.mimeType, chunk.filename);
+  const userLangHint = langInfo.iso
+    ? `\nHint: Caller selected ${langInfo.label} (${langInfo.iso}). Keep words strictly in spoken script.`
+    : "";
+  const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+      "HTTP-Referer": process.env.APP_URL || "https://naume-crm.vercel.app",
+      "X-Title": "Naume CRM",
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      max_tokens: 16384,
+      messages: [
+        { role: "system", content: CALL1_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: CALL1_USER_PROMPT + userLangHint },
+            { type: "input_audio", input_audio: { data: chunk.buffer.toString("base64"), format: fmt } },
+          ],
+        },
+      ],
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw Object.assign(new Error(j.error?.message || `OpenRouter STT HTTP ${r.status}`), {
+      status: r.status,
+      nonRetryable: [400, 401, 403, 404, 412, 413, 422].includes(r.status),
+    });
+  }
+  const parsed = parseVerbatimTranscriptOutput(String(j.choices?.[0]?.message?.content || "").trim());
+  if (!parsed.text.trim()) throw new Error("Empty transcript returned");
+  const promptTokens = Number(j.usage?.prompt_tokens || 0);
+  const outputTokens = Number(j.usage?.completion_tokens || 0);
+  return {
+    offsetSec: chunk.offsetSec || 0,
+    text: parsed.text,
+    isoLanguage: langInfo.iso || parsed.isoLanguage,
+    segments: [],
+    turns: parsed.turns,
+    tokens: { promptTokens, outputTokens, thoughtsTokens: 0, totalTokens: promptTokens + outputTokens },
+  };
+}
+
+/** Transcribe audio via Pluggable Provider Layer (Groq Whisper default + configured fallbacks). */
+export async function transcribeAudio(tid, opts) {
+  return transcribeWithProviders(tid, opts, {
+    resolveAiConfig,
+    checkAndNotifyAiCap,
+    recordAiUsage,
+    runGeminiAudioChunk,
+    runOpenRouterAudioChunk,
   });
 }
 
@@ -1244,7 +1073,8 @@ async function callStructuredJsonWithUsage(tid, { systemPrompt, userPrompt, zodS
 }
 
 /** Stage 3 Merged Call-2: Summary + Insights + Evidence-Verified Agent Performance in ONE JSON call. */
-export async function runCall2Analysis(tid, { compactTranscript, customEnhancement = "", turns = [], rawTranscript = "" }) {
+export async function runCall2Analysis(tid, { callId = null, compactTranscript, customEnhancement = "", turns = [], rawTranscript = "" }) {
+  const t0 = Date.now();
   const systemPrompt = buildCall2SystemPrompt(customEnhancement);
   const geminiSchema = sanitizeSchemaForGemini(z.toJSONSchema(CALL2_SCHEMA));
   const userPrompt = `Analyze this call concisely.\n${compactTranscript}`;
@@ -1258,58 +1088,36 @@ export async function runCall2Analysis(tid, { compactTranscript, customEnhanceme
     temperature: 0.2,
   });
   const verifiedPerformance = verifyPerformanceEvidence(res.parsed.performance, turns, rawTranscript);
+  const costEstimateUsd = await recordUsageEvent(tid, {
+    callId,
+    operation: "analysis",
+    provider: res.prov,
+    model: res.model,
+    inputTokens: res.tokens.promptTokens,
+    outputTokens: res.tokens.outputTokens,
+    status: "success",
+    durationMs: Date.now() - t0,
+  });
   await recordAiUsage(tid, {
     aiCalls: 1,
     aiTokens: res.tokens.totalTokens,
-    meta: { stage: "call2", prov: res.prov, model: res.model, byok: res.byok },
+    meta: { stage: "call2", prov: res.prov, model: res.model, byok: res.byok, costUsd: costEstimateUsd },
   });
   return {
     summary: res.parsed.summary,
     insights: res.parsed.insights,
     performance: verifiedPerformance,
+    costEstimateUsd,
     tokens: res.tokens,
   };
 }
 
-/** Stage 3G: Optional chunked translation (<= 6,000 chars per JSON chunk) preserving original segments. */
-export async function translateSegmentsBatch(tid, turns = [], targetLanguage = "English") {
-  const chunks = chunkSegmentsForTranslation(turns, 6000);
-  const geminiSchema = sanitizeSchemaForGemini(z.toJSONSchema(TRANSLATION_SCHEMA));
-  const systemPrompt = `Translate every transcript segment accurately into natural ${targetLanguage}. Keep exact "index" integers and do not merge or split segments. Return strict JSON: {"segments":[{"index":number,"text":string}]}.`;
-  const translatedByIdx = new Map();
-  let totalTokens = { promptTokens: 0, outputTokens: 0, thoughtsTokens: 0, totalTokens: 0 };
-
-  for (const chunk of chunks) {
-    const chunkPayload = JSON.stringify({ segments: chunk });
-    const res = await callStructuredJsonWithUsage(tid, {
-      systemPrompt,
-      userPrompt: chunkPayload,
-      zodSchema: TRANSLATION_SCHEMA,
-      geminiSchema,
-      maxTokens: Math.min(4096, Math.max(800, chunkPayload.length * 2)),
-      temperature: 0.2,
-    });
-    for (const seg of res.parsed.segments) {
-      translatedByIdx.set(seg.index, String(seg.text || "").trim());
-    }
-    totalTokens = {
-      promptTokens: totalTokens.promptTokens + res.tokens.promptTokens,
-      outputTokens: totalTokens.outputTokens + res.tokens.outputTokens,
-      thoughtsTokens: totalTokens.thoughtsTokens + res.tokens.thoughtsTokens,
-      totalTokens: totalTokens.totalTokens + res.tokens.totalTokens,
-    };
-  }
-
-  await recordAiUsage(tid, {
-    aiCalls: chunks.length,
-    aiTokens: totalTokens.totalTokens,
-    meta: { stage: "translation", chunks: chunks.length, targetLanguage },
+/** Stage 3G: Pluggable chunked translation preserving original segments & provider isolation. */
+export async function translateSegmentsBatch(tid, turns = [], targetLanguage = "English", opts = {}) {
+  return translateWithProviders(tid, turns, targetLanguage, opts, {
+    resolveAiConfig,
+    checkAndNotifyAiCap,
+    recordAiUsage,
+    callStructuredProviderJson,
   });
-
-  const updatedTurns = turns.map((t, idx) => ({
-    ...t,
-    translated: translatedByIdx.get(idx) || t.translated || t.text || "",
-  }));
-  const translatedText = updatedTurns.map((t) => `${t.speaker}: ${t.translated}`).join("\n");
-  return { translatedTurns: updatedTurns, translatedText, tokens: totalTokens };
 }

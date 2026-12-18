@@ -22,7 +22,8 @@ export function isTransientError(err) {
   if (err.nonRetryable === true) return false;
   const status = Number(err.status || err.statusCode || 0);
   const msg = String(err.message || "");
-  if ([400, 401, 403, 404, 412, 422].includes(status)) return false;
+  if ([400, 401, 403, 404, 412, 413, 422].includes(status)) return false;
+  if (err.isPlanCap === true) return false;
   if (/invalid.?api.?key|permission.?denied|unauthorized|forbidden|model_unavailable|bad_request|bad_audio|unsupported/i.test(msg)) {
     return false;
   }
@@ -88,12 +89,14 @@ const FULL_LANG_NAMES = {
   french: "fr",
   spanish: "es",
   german: "de",
+  hinglish: "hi-en",
 };
 
 const ISO_TO_LABEL = {
   ml: "Malayalam",
   en: "English",
   hi: "Hindi",
+  "hi-en": "Hinglish",
   ta: "Tamil",
   ar: "Arabic",
   kn: "Kannada",
@@ -105,7 +108,8 @@ const ISO_TO_LABEL = {
 
 export function normalizeIsoLang(raw = "") {
   const s = String(raw || "").trim().toLowerCase();
-  if (!s || s === "auto" || s === "unknown") return "en";
+  if (!s || s === "auto" || s === "unknown") return "unknown";
+  if (s === "hi-en" || s === "hi_en" || s === "hinglish") return "hi-en";
   if (FULL_LANG_NAMES[s]) return FULL_LANG_NAMES[s];
   const base = s.split(/[-_\s]/)[0];
   if (FULL_LANG_NAMES[base]) return FULL_LANG_NAMES[base];
@@ -114,7 +118,9 @@ export function normalizeIsoLang(raw = "") {
 }
 
 export function langLabelFromIso(iso = "en") {
+  if (!iso || iso === "auto" || iso === "unknown") return "Unknown";
   const norm = normalizeIsoLang(iso);
+  if (norm === "unknown") return "Unknown";
   return ISO_TO_LABEL[norm] || norm.toUpperCase();
 }
 

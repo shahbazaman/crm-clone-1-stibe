@@ -17,14 +17,20 @@ export interface TranscriptTurn {
 
 const SPOKEN_OPTIONS = [
   { value: "auto", label: "Auto-detect" },
-  { value: "ml", label: "Malayalam" },
   { value: "en", label: "English" },
   { value: "hi", label: "Hindi" },
+  { value: "hinglish", label: "Hinglish (Mixed)" },
+  { value: "ml", label: "Malayalam" },
   { value: "ta", label: "Tamil" },
+  { value: "te", label: "Telugu" },
+  { value: "kn", label: "Kannada" },
+  { value: "mr", label: "Marathi" },
+  { value: "bn", label: "Bengali" },
+  { value: "ur", label: "Urdu" },
   { value: "ar", label: "Arabic" },
 ];
 
-const TRANSLATE_OPTIONS = ["English", "Malayalam", "Hindi", "Tamil", "Arabic", "Kannada", "Telugu"];
+const TRANSLATE_OPTIONS = ["English", "Hindi", "Hinglish", "Malayalam", "Tamil", "Telugu", "Kannada", "Marathi", "Arabic"];
 
 function normalizeTurns(call: any): TranscriptTurn[] {
   if (Array.isArray(call?.transcript_turns) && call.transcript_turns.length) {

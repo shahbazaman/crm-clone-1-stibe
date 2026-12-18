@@ -6,8 +6,9 @@ import { app } from "../src/index.js";
 import { pool } from "../src/db.js";
 import { encrypt, decrypt } from "../src/crypto.js";
 import { assertJwtSecret, invalidateTenantAuthCache } from "../src/auth.js";
+import { invalidateConfigCache } from "../src/util.js";
 import { parseFirebaseServiceAccount, buildDialPushMessage } from "../src/integrations/pushService.js";
-import { normalizeSttLanguage, isWhisperHallucination, buildGroqCandidateModels } from "../src/integrations/ai.js";
+import { normalizeSttLanguage, isWhisperHallucination, buildGroqCandidateModels, DEFAULT_AUDIO_POLICY, detectTranscriptLanguage, estimateOperationCostUsd, transcribeAudio } from "../src/integrations/ai.js";
 import { sniffAudioContainer, validateIngestAudio, normalizeAudioFilename, mergeChunkTranscripts, PROVIDER_AUDIO_LIMITS } from "../src/audio.js";
 import {
   parseVerbatimTranscriptOutput,
@@ -287,7 +288,7 @@ r = await call("POST", A + "/promotions/campaigns", { template_name: "hello_worl
 r = await call("GET", A + "/reminders/calendar/sync-status"); ok("google calendar sync status", r.s === 200 && r.j.connected === false, r.j);
 r = await call("POST", A + "/settings/google-sheets/sync", { direction: "pull" }); ok("google sheets sync w/o creds → 412", r.s === 412, r.j);
 r = await call("PUT", A + "/settings/automation", { inactive_nudge_enabled: true, inactive_hours: 48, auto_transcribe_calls: true }); ok("save automation settings", r.s === 200 && r.j.inactive_hours === 48 && r.j.auto_transcribe_calls === true, r.j);
-r = await call("POST", A + `/calls/${mobCallId}/transcribe`, {}); ok("call transcribe w/o audio/R2 → 412/404", [404, 412, 502].includes(r.s), r.j);
+r = await call("POST", A + `/calls/${mobCallId}/transcribe`, { force: true }); ok("call transcribe w/o audio/R2 → 412/404", [404, 412, 502].includes(r.s), r.j);
 const shortCall = await call("POST", A + "/calls/mobile-ingest", { phone: "+919876500088", direction: "outbound", outcome: "missed", duration_sec: 4, recording_key: "tenants/test/calls/short.m4a" });
 r = await call("POST", A + `/calls/${shortCall.j.id}/transcribe`, {}); ok("short <10s recording skips Whisper STT", r.s === 200 && r.j.skipped === true, r.j);
 r = await call("DELETE", A + `/calls/${shortCall.j.id}/recording`); ok("delete recording audio clears key → 200", r.s === 200 && r.j.ok === true, r.j);
@@ -547,5 +548,33 @@ const mergedChunks = mergeChunkTranscripts([
   { offsetSec: 595, text: "check your admission status today and send documents", isoLanguage: "en", segments: [{ start_sec: 2, end_sec: 6, text: "send documents" }], tokens: { promptTokens: 12, outputTokens: 6, thoughtsTokens: 0, totalTokens: 18 } },
 ]);
 ok("mergeChunkTranscripts offsets timestamps and deduplicates overlap words", mergedChunks.text === "Hello sir please check your admission status today and send documents" && mergedChunks.segments[1].start_sec === 597 && mergedChunks.tokens.totalTokens === 33, mergedChunks);
+
+// Step A.3: Pluggable audio policy defaults, Hinglish detection, cost metering, short-call skip & idempotency
+ok("DEFAULT_AUDIO_POLICY keeps Groq Whisper #1 and self-hosted off", DEFAULT_AUDIO_POLICY.transcription_order[0] === "groq" && DEFAULT_AUDIO_POLICY.translation_order[0] === "groq" && DEFAULT_AUDIO_POLICY.enabled_providers.self_hosted === false, DEFAULT_AUDIO_POLICY);
+const hinglishDet = detectTranscriptLanguage("Namaste sir, kaise hain aap? Please check admission status today", "en", "auto");
+ok("detectTranscriptLanguage classifies code-switched Hinglish", hinglishDet.isoLanguage === "hi-en" && hinglishDet.language === "Hinglish", hinglishDet);
+const turboCost = estimateOperationCostUsd({ provider: "groq", model: "whisper-large-v3-turbo", audioSeconds: 3600 });
+ok("estimateOperationCostUsd computes $0.04/hr for groq turbo", Math.abs(turboCost - 0.04) < 0.0001, turboCost);
+
+const shortCallRow = (await pool.query("INSERT INTO exotel_call_logs(tenant_id,call_sid,direction,from_number,to_number,outcome,duration_sec,recording_url) VALUES($1,$2,'outbound','Agent','+919876509911','connected',4,'https://example.invalid/short.m4a') RETURNING id", [impTenantId, "short_" + Date.now()])).rows[0];
+const shortRes = await call("POST", A + `/calls/${shortCallRow.id}/transcribe`, {});
+ok("short call (<10s) skips STT with 0 AI tokens & logs skipped event", shortRes.s === 200 && shortRes.j.skipped === true && shortRes.j.lastStage === "skipped_short", shortRes.j);
+const skipEvt = await pool.query("SELECT status, cost_estimate_usd::float cost FROM ai_usage_events WHERE tenant_id=$1 AND call_id=$2", [impTenantId, shortCallRow.id]);
+ok("short call skip recorded in ai_usage_events with $0 cost", skipEvt.rows.some((x) => x.status === "skipped" && x.cost === 0), skipEvt.rows);
+
+const existingTxRow = (await pool.query("INSERT INTO exotel_call_logs(tenant_id,call_sid,direction,from_number,to_number,outcome,duration_sec,transcript,transcript_language,analysis_status,pipeline_stage,summary_json,performance_json) VALUES($1,$2,'outbound','Agent','+919876509922','connected',35,'Already transcribed verbatim text','English','done','completed','{}'::jsonb,'{}'::jsonb) RETURNING id", [impTenantId, "cached_" + Date.now()])).rows[0];
+const idemRes = await call("POST", A + `/calls/${existingTxRow.id}/transcribe`, {});
+ok("POST /calls/:id/transcribe is idempotent by default when transcript exists", idemRes.s === 200 && idemRes.j.cached === true && idemRes.j.transcript === "Already transcribed verbatim text", idemRes.j);
+
+const prevPolicyRow = (await pool.query("SELECT value FROM platform_settings WHERE key='audio_policy'")).rows[0];
+await pool.query("INSERT INTO platform_settings(key,value) VALUES('audio_policy',$1) ON CONFLICT (key) DO UPDATE SET value=$1", [JSON.stringify({ enabled_providers: { groq: false, openai: false, gemini: false, openrouter: false, self_hosted: false, libretranslate: false } })]);
+invalidateConfigCache("plat:audio_policy");
+let disabledErr = null;
+try { await transcribeAudio(impTenantId, { callId: existingTxRow.id, buffer: Buffer.from("RIFF$\x00\x00\x00WAVEfmt "), filename: "t.wav", mimeType: "audio/wav", ext: "wav", durationSec: 15 }); } catch (e) { disabledErr = e; } finally {
+  if (prevPolicyRow) await pool.query("UPDATE platform_settings SET value=$1 WHERE key='audio_policy'", [JSON.stringify(prevPolicyRow.value)]);
+  else await pool.query("DELETE FROM platform_settings WHERE key='audio_policy'");
+  invalidateConfigCache("plat:audio_policy");
+}
+ok("disabled audio_policy providers never invoke AI & fail with 412", disabledErr?.status === 412 && disabledErr?.nonRetryable === true, disabledErr?.message);
 
 console.log(`\n${n - fails}/${n} passed`); srv.close(); await pool.end(); process.exit(fails ? 1 : 0);

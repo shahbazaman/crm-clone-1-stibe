@@ -15,11 +15,31 @@ export async function sendText(tid, to, body) {
   return call(c, { messaging_product: "whatsapp", to: to.replace(/\D/g, ""), type: "text", text: { body } });
 }
 
+/** Upload local file buffer directly to WhatsApp Cloud API Media endpoint; returns Meta media_id. */
+export async function uploadMediaBuffer(tid, { buffer, filename = "file", contentType = "application/octet-stream" }) {
+  const c = await conn(tid);
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", contentType);
+  form.append("file", new Blob([buffer], { type: contentType }), filename);
+  const r = await fetch(`https://graph.facebook.com/v21.0/${c.phone_number_id}/media`, {
+    method: "POST",
+    signal: AbortSignal.timeout(30_000),
+    headers: { Authorization: "Bearer " + c.token },
+    body: form,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.id) {
+    throw Object.assign(new Error(j.error?.message || "WhatsApp media upload error"), { status: 502, code: j.error?.code });
+  }
+  return j.id;
+}
+
 /** Send image, document (PDF brochure), audio/voice note, or video via WhatsApp Cloud API. */
-export async function sendMedia(tid, to, { type = "document", url, caption, filename }) {
+export async function sendMedia(tid, to, { type = "document", url, media_id, caption, filename }) {
   const kind = ["image", "document", "audio", "video"].includes(type) ? type : "document";
   const c = await conn(tid);
-  const media = { link: url };
+  const media = media_id ? { id: media_id } : { link: url };
   if (caption && kind !== "audio") media.caption = caption;
   if (filename && kind === "document") media.filename = filename;
   return call(c, { messaging_product: "whatsapp", to: to.replace(/\D/g, ""), type: kind, [kind]: media });

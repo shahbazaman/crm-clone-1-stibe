@@ -67,7 +67,7 @@ function csvRows(t: string) {
   return L.slice(1).map((l) => Object.fromEntries(l.split(",").map((v, i) => [h[i], v.replace(/^"|"$/g, "").trim()])));
 }
 function downloadSampleCsv() {
-  const b = new Blob(["name,phone,email,campaign,category,sub_category,city,state,board,class_grade\nAarav Nair,+919876500001,aarav@example.com,Europe Summer 2026,Global Visa,Tourist Visa,Kochi,Kerala,CBSE,10th\n"], { type: "text/csv" });
+  const b = new Blob(["name,phone,email,address,city,state,campaign,category,sub_category\nAarav Nair,+919876500001,aarav@example.com,MG Road Ernakulam,Kochi,Kerala,Europe Summer 2026,Global Visa,Tourist Visa\n"], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(b);
   a.download = "leads-sample.csv";
@@ -115,7 +115,7 @@ function Leads() {
   const query = new URLSearchParams({
     sort,
     page: useCursor ? "0" : String(activePage),
-    limit: "25",
+    limit: "15",
     ...(useCursor ? { cursor: activeCursors[activePage] } : {}),
     ...(debouncedQs && { q: debouncedQs }),
     ...(stage && { stage }),
@@ -197,10 +197,9 @@ function Leads() {
       type: "select",
       options: (team.data?.data || []).map((u: any) => ({ value: u.id, label: u.full_name })),
     },
+    { key: "address", label: "Address", type: "text" },
     { key: "city", label: "City", type: "text" },
     { key: "state", label: "State", type: "text" },
-    { key: "board", label: "Board", type: "text" },
-    { key: "class_grade", label: "Class / Grade", type: "text" },
     { key: "created_at", label: "Created Date", type: "date" },
     { key: "last_activity_at", label: "Last Activity Date", type: "date" },
   ];
@@ -559,6 +558,8 @@ function Leads() {
 
           <Table
             loading={leads.loading}
+            serverPaginated
+            pageKey={activePage}
             cols={["Created", "Lead", "Stage", "Score", "Age", "Source", "Campaign", "Priority", "Assigned", "Activity"]}
             empty="No leads match. Add a lead, import a CSV, or connect Meta / WhatsApp / Instagram to start receiving them."
             onRow={(i) => router.push("/leads?lead=" + leads.data.data[i].id)}
@@ -586,8 +587,8 @@ function Leads() {
                         </span>
                       ))}
                   </div>
-                  {(l.board || l.class_grade || l.city) && (
-                    <div className="mt-0.5 text-[11px] text-muted">{[l.board, l.class_grade, l.city].filter(Boolean).join(" · ")}</div>
+                  {(l.address || l.city || l.state) && (
+                    <div className="mt-0.5 truncate text-[11px] text-muted">{[l.address, l.city, l.state].filter(Boolean).join(" · ")}</div>
                   )}
                   <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono text-[10.5px] text-muted">
                     {l.phone && (
@@ -666,7 +667,7 @@ function Leads() {
               <span key="la" className="whitespace-nowrap text-xs text-muted">{ago(l.last_activity_at)}</span>,
             ])}
           />
-          <Pager page={page} total={leads.data?.total ?? knownTotal} per={25} set={setPage} />
+          <Pager page={page} total={leads.data?.total ?? knownTotal} per={15} set={setPage} />
         </>
       )}
 
@@ -739,7 +740,7 @@ function Leads() {
 
       <Modal open={modal === "import"} onClose={() => setModal("")} title="Import Leads (CSV)">
         <p className="mb-3 text-sm text-muted">
-          Columns: name, phone, email, campaign, category, sub_category, city, state, board, class_grade. Duplicate phone numbers are skipped.
+          Columns: name, phone, email, address, city, state, campaign, category, sub_category. Duplicate phone numbers are skipped.
         </p>
         <button type="button" onClick={downloadSampleCsv} className="btn btn-ghost mb-3">
           <Download size={14} />Download sample CSV template

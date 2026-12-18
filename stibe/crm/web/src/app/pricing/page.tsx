@@ -8,7 +8,7 @@ import { Modal, Field, ErrorBox } from "@/components/ui";
 type BillingCycle = "monthly" | "quarterly" | "yearly";
 
 interface Plan {
-  id: "basic" | "pro" | "enterprise";
+  id: "basic" | "pro" | "enterprise" | "custom";
   name: string;
   badge?: string;
   tagline: string;
@@ -16,6 +16,7 @@ interface Plan {
   minUsers: number;
   maxUsers: number | null;
   dark?: boolean;
+  isCustom?: boolean;
   rates: Record<BillingCycle, number | null>;
   strikeMonthly: number | null;
   features: string[];
@@ -86,22 +87,42 @@ const PLANS: Plan[] = [
     ],
     cta: "Request Enterprise",
   },
+  {
+    id: "custom",
+    name: "Custom",
+    badge: "Tailored",
+    tagline: "White-label branding, custom limits & bespoke CRM integrations.",
+    userRange: "Flexible team",
+    minUsers: 1,
+    maxUsers: null,
+    isCustom: true,
+    rates: { monthly: null, quarterly: null, yearly: null },
+    strikeMonthly: null,
+    features: [
+      "Everything in Enterprise, tailored for you:",
+      "White-label domain, logo & custom color branding",
+      "Custom Exotel / SIP / WhatsApp BSP integrations",
+      "Self-hosted Whisper STT / custom AI model routing",
+      "Dedicated onboarding engineer & custom contract",
+    ],
+    cta: "Contact Us",
+  },
 ];
 
-const COMPARE_ROWS: [string, string | boolean, string | boolean, string | boolean][] = [
-  ["Per-user rate (Yearly)", "₹499/user/mo", "₹699/user/mo", "From ₹899/user/mo"],
-  ["Team size", "1–10 users", "1–50 users", "50+ users (Unlimited)"],
-  ["Leads, Pipeline & Duplicate Alerts", true, true, true],
-  ["Android SIM Dialer & Recording Sync", true, true, true],
-  ["Web Forms & Meta Lead Ads Sync", true, true, true],
-  ["WhatsApp Cloud Inbox, Media & Flows", false, true, true],
-  ["Naume Bot AI (RAG Knowledge Base)", false, true, true],
-  ["Auto Whisper STT & AI Call Scoring", false, true, true],
-  ["Round-Robin Routing & Lead Scoring", false, true, true],
-  ["Google Calendar & Sheets Two-Way Sync", false, true, true],
-  ["Meta Ads Autopilot & CAPI Events", false, true, true],
-  ["Call Audio Retention", "7 days", "45 days / BYO R2", "Custom / Unlimited"],
-  ["Dedicated DB & Redis Workers", false, false, true],
+const COMPARE_ROWS: [string, string | boolean, string | boolean, string | boolean, string | boolean][] = [
+  ["Per-user rate (Yearly)", "₹499/user/mo", "₹699/user/mo", "From ₹899/user/mo", "Custom"],
+  ["Team size", "1–10 users", "1–50 users", "50+ users (Unlimited)", "Any / Multi-branch"],
+  ["Leads, Pipeline & Duplicate Alerts", true, true, true, true],
+  ["Android SIM Dialer & Recording Sync", true, true, true, true],
+  ["Web Forms & Meta Lead Ads Sync", true, true, true, true],
+  ["WhatsApp Cloud Inbox, Media & Flows", false, true, true, true],
+  ["Naume Bot AI (RAG Knowledge Base)", false, true, true, true],
+  ["Auto Whisper STT & AI Call Scoring", false, true, true, true],
+  ["Round-Robin Routing & Lead Scoring", false, true, true, true],
+  ["Google Calendar & Sheets Two-Way Sync", false, true, true, true],
+  ["Meta Ads Autopilot & CAPI Events", false, true, true, true],
+  ["Call Audio Retention", "7 days", "45 days / BYO R2", "Custom / Unlimited", "Custom / On-Prem"],
+  ["Dedicated DB & White-Label", false, false, "Dedicated DB", true],
 ];
 
 const CYCLE_META: Record<BillingCycle, { label: string; months: number; badge?: string }> = {
@@ -128,7 +149,7 @@ export default function PricingPage() {
   );
 
   const calc = useMemo(() => {
-    const rate = selectedPlan.rates[cycle] || 699;
+    const rate = selectedPlan.rates[cycle] ?? 699;
     const months = CYCLE_META[cycle].months;
     const effectiveUsers = Math.max(selectedPlan.minUsers, users);
     const monthlySubtotal = rate * effectiveUsers;
@@ -142,6 +163,7 @@ export default function PricingPage() {
       periodSubtotal,
       gst,
       total: periodSubtotal + gst,
+      isCustom: !!selectedPlan.isCustom,
     };
   }, [selectedPlan, cycle, users]);
 
@@ -150,6 +172,7 @@ export default function PricingPage() {
     setErr("");
     setBusy(true);
     try {
+      const targetPlan = modalPlan || selectedPlan;
       const r = await fetch("/api/public/enquiries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -157,8 +180,8 @@ export default function PricingPage() {
           company: form.company,
           contact: form.contact,
           email: form.email,
-          plan: `${modalPlan?.name || selectedPlan.name} (${cycle})`,
-          team_size: `${calc.effectiveUsers} users (${inr(calc.monthlySubtotal)}/mo + GST)`,
+          plan: targetPlan.isCustom ? "Custom Plan" : `${targetPlan.name} (${cycle})`,
+          team_size: targetPlan.isCustom ? `${calc.effectiveUsers}+ users (Custom Quote)` : `${calc.effectiveUsers} users (${inr(calc.monthlySubtotal)}/mo + GST)`,
           details: form.details,
         }),
       });
@@ -313,27 +336,35 @@ export default function PricingPage() {
 
             <div className="texture-dark rounded-2xl p-5 text-white lg:col-span-5">
               <div className="flex items-center justify-between text-xs text-white/70">
-                <span>{selectedPlan.name} · {CYCLE_META[cycle].label}</span>
-                <span>{calc.effectiveUsers} seats × {inr(calc.rate)}</span>
+                <span>{selectedPlan.isCustom ? "Custom Plan" : `${selectedPlan.name} · ${CYCLE_META[cycle].label}`}</span>
+                <span>{selectedPlan.isCustom ? `${calc.effectiveUsers}+ seats · Tailored` : `${calc.effectiveUsers} seats × ${inr(calc.rate)}`}</span>
               </div>
               <div className="mt-2 flex items-baseline gap-1.5">
-                <span className="font-mono text-3xl font-extrabold sm:text-4xl">{inr(calc.monthlySubtotal)}</span>
-                <span className="text-xs text-white/75">/ month (+ 18% GST)</span>
+                <span className="font-mono text-3xl font-extrabold sm:text-4xl">
+                  {selectedPlan.isCustom ? "Custom Quote" : inr(calc.monthlySubtotal)}
+                </span>
+                {!selectedPlan.isCustom && <span className="text-xs text-white/75">/ month (+ 18% GST)</span>}
               </div>
-              <div className="mt-4 space-y-1.5 border-t border-white/15 pt-3 text-xs text-white/80">
-                <div className="flex justify-between">
-                  <span>{calc.months === 1 ? "Monthly" : calc.months === 3 ? "Quarterly (3 mos)" : "Annual (12 mos)"} subtotal</span>
-                  <span className="font-mono font-semibold">{inr(calc.periodSubtotal)}</span>
+              {selectedPlan.isCustom ? (
+                <p className="mt-3 text-xs leading-relaxed text-white/80">
+                  Volume discounts, white-label domain, dedicated VPS / DB, and custom telephony/WhatsApp onboarding tailored to your workflow.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-1.5 border-t border-white/15 pt-3 text-xs text-white/80">
+                  <div className="flex justify-between">
+                    <span>{calc.months === 1 ? "Monthly" : calc.months === 3 ? "Quarterly (3 mos)" : "Annual (12 mos)"} subtotal</span>
+                    <span className="font-mono font-semibold">{inr(calc.periodSubtotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>GST (18%)</span>
+                    <span className="font-mono font-semibold">{inr(calc.gst)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-white/15 pt-1.5 text-sm font-bold text-white">
+                    <span>Total payable</span>
+                    <span className="font-mono">{inr(calc.total)}</span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span>GST (18%)</span>
-                  <span className="font-mono font-semibold">{inr(calc.gst)}</span>
-                </div>
-                <div className="flex justify-between border-t border-white/15 pt-1.5 text-sm font-bold text-white">
-                  <span>Total payable</span>
-                  <span className="font-mono">{inr(calc.total)}</span>
-                </div>
-              </div>
+              )}
               <button
                 type="button"
                 className="btn mt-4 w-full justify-center bg-white text-zinc-950 hover:bg-zinc-200"
@@ -342,16 +373,16 @@ export default function PricingPage() {
                   setModalPlan(selectedPlan);
                 }}
               >
-                Request {selectedPlan.name} Workspace <ArrowRight size={14} />
+                {selectedPlan.isCustom ? "Contact Us for Custom Plan" : `Request ${selectedPlan.name} Workspace`} <ArrowRight size={14} />
               </button>
             </div>
           </div>
         </section>
 
-        {/* 3 Plan Cards */}
-        <section className="grid gap-5 lg:grid-cols-3">
+        {/* 4 Plan Cards */}
+        <section className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {PLANS.map((p) => {
-            const rate = p.rates[cycle]!;
+            const rate = p.rates[cycle];
             const isSelected = selectedPlanId === p.id;
             return (
               <div
@@ -380,22 +411,33 @@ export default function PricingPage() {
                     {p.tagline}
                   </p>
 
-                  <div className="mt-5 flex items-baseline gap-2">
-                    <span className="font-mono text-4xl font-extrabold tracking-tight">{inr(rate)}</span>
-                    <div className={`text-xs ${p.dark ? "text-white/75" : "text-muted"}`}>
-                      <div>/ user / month</div>
-                      {cycle === "yearly" && p.strikeMonthly && (
-                        <span className="line-through opacity-70">{inr(p.strikeMonthly)}/mo</span>
-                      )}
+                  {p.isCustom ? (
+                    <div className="mt-5">
+                      <span className="font-mono text-3xl font-extrabold tracking-tight">Custom Pricing</span>
+                      <p className="mt-1 text-[11px] text-muted">
+                        Tailored seat count, integrations &amp; SLA
+                      </p>
                     </div>
-                  </div>
-                  <p className={`mt-1 text-[11px] ${p.dark ? "text-white/65" : "text-muted"}`}>
-                    {cycle === "yearly"
-                      ? `Billed ${inr(rate * 12)}/user/year + 18% GST`
-                      : cycle === "quarterly"
-                      ? `Billed ${inr(rate * 3)}/user/quarter + 18% GST`
-                      : "Billed monthly + 18% GST"}
-                  </p>
+                  ) : (
+                    <>
+                      <div className="mt-5 flex items-baseline gap-2">
+                        <span className="font-mono text-4xl font-extrabold tracking-tight">{inr(rate!)}</span>
+                        <div className={`text-xs ${p.dark ? "text-white/75" : "text-muted"}`}>
+                          <div>/ user / month</div>
+                          {cycle === "yearly" && p.strikeMonthly && (
+                            <span className="line-through opacity-70">{inr(p.strikeMonthly)}/mo</span>
+                          )}
+                        </div>
+                      </div>
+                      <p className={`mt-1 text-[11px] ${p.dark ? "text-white/65" : "text-muted"}`}>
+                        {cycle === "yearly"
+                          ? `Billed ${inr(rate! * 12)}/user/year + 18% GST`
+                          : cycle === "quarterly"
+                          ? `Billed ${inr(rate! * 3)}/user/quarter + 18% GST`
+                          : "Billed monthly + 18% GST"}
+                      </p>
+                    </>
+                  )}
 
                   <ul className="mt-6 space-y-2.5 text-xs">
                     {p.features.map((feat) => (
@@ -461,13 +503,14 @@ export default function PricingPage() {
                   <th className="px-4 py-3 font-bold">Starter</th>
                   <th className="px-4 py-3 font-bold text-brand">Growth AI</th>
                   <th className="px-4 py-3 font-bold">Enterprise</th>
+                  <th className="px-4 py-3 font-bold">Custom</th>
                 </tr>
               </thead>
               <tbody>
-                {COMPARE_ROWS.map(([label, a, b, c]) => (
+                {COMPARE_ROWS.map(([label, a, b, c, d]) => (
                   <tr key={String(label)} className="border-t border-border">
                     <td className="px-5 py-3 font-medium">{label}</td>
-                    {[a, b, c].map((v, idx) => (
+                    {[a, b, c, d].map((v, idx) => (
                       <td key={idx} className="px-4 py-3">
                         {typeof v === "boolean" ? (
                           v ? (
@@ -485,6 +528,27 @@ export default function PricingPage() {
               </tbody>
             </table>
           </div>
+        </section>
+
+        <section className="bento flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-extrabold">Need a Custom Plan for your visa agency or call center?</h2>
+            <p className="mt-1 text-xs text-muted">
+              Tell us your team size, custom branding, integrations, or on-prem requirements — our team will prepare a tailored quote.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-brand shrink-0 px-5"
+            onClick={() => {
+              const customPlan = PLANS.find((x) => x.id === "custom") || PLANS[3];
+              setSelectedPlanId("custom");
+              setSent(false);
+              setModalPlan(customPlan);
+            }}
+          >
+            Contact Us <ArrowRight size={14} />
+          </button>
         </section>
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6 text-xs text-muted">
@@ -521,8 +585,8 @@ export default function PricingPage() {
             <ErrorBox msg={err} />
             <div className="rounded-xl bg-subtle p-3 text-xs">
               <div className="flex justify-between font-bold">
-                <span>{modalPlan?.name} ({CYCLE_META[cycle].label})</span>
-                <span>{calc.effectiveUsers} users · {inr(calc.monthlySubtotal)}/mo + GST</span>
+                <span>{modalPlan?.isCustom ? "Custom Plan" : `${modalPlan?.name} (${CYCLE_META[cycle].label})`}</span>
+                <span>{modalPlan?.isCustom ? `${calc.effectiveUsers}+ users · Custom Quote` : `${calc.effectiveUsers} users · ${inr(calc.monthlySubtotal)}/mo + GST`}</span>
               </div>
             </div>
             <Field label="Company / Institute Name *">

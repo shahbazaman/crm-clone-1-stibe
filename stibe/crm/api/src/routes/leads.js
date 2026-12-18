@@ -42,8 +42,7 @@ const FILTER_COLS = {
   city: { col: "l.city", type: "text" },
   state: { col: "l.state", type: "text" },
   region: { col: "l.region", type: "text" },
-  board: { col: "l.board", type: "text" },
-  class_grade: { col: "l.class_grade", type: "text" },
+  address: { col: "l.address", type: "text" },
   score: { col: "l.score", type: "num" },
   created_at: { col: "l.created_at::date", type: "date" },
   last_activity_at: { col: "l.last_activity_at::date", type: "date" },
@@ -51,7 +50,7 @@ const FILTER_COLS = {
 
 function where(req, extra = []) {
   const p = [req.user.tid], w = ["l.tenant_id=$1", "l.deleted_at IS NULL", ...extra]; const f = req.query; const add = (sql, v) => { p.push(v); w.push(sql.replaceAll("?", "$" + p.length)); };
-  if (f.q) add("(l.name ILIKE ? OR l.phone ILIKE ? OR l.email ILIKE ? OR l.company ILIKE ? OR COALESCE(l.campaign,'') ILIKE ? OR COALESCE(l.category,'') ILIKE ? OR COALESCE(l.sub_category,'') ILIKE ?)", `%${f.q}%`);
+  if (f.q) add("(l.name ILIKE ? OR l.phone ILIKE ? OR l.email ILIKE ? OR l.company ILIKE ? OR COALESCE(l.address,'') ILIKE ? OR COALESCE(l.city,'') ILIKE ? OR COALESCE(l.campaign,'') ILIKE ? OR COALESCE(l.category,'') ILIKE ? OR COALESCE(l.sub_category,'') ILIKE ?)", `%${f.q}%`);
   if (f.source === "inbound_call") w.push("l.source IN ('inbound_call','inbound')"); else if (f.source && f.source !== "all") add("l.source=?", f.source);
   if (f.tab === "routed") w.push("l.routed_from IS NOT NULL"); if (f.stage) add("l.stage=?", f.stage); if (f.priority) add("l.priority=?", f.priority);
   if (f.assigned === "unassigned") w.push("l.assigned_to IS NULL"); else if (f.assigned) add("l.assigned_to=?", f.assigned);
@@ -116,7 +115,7 @@ r.get("/", wrap(async (req, res) => {
     rows(
       `SELECT l.id, l.tenant_id, l.name, l.phone, l.email, l.company, l.source, l.stage, l.priority,
               l.assigned_to, l.campaign, l.ad_set, l.ad_name, l.category, l.sub_category,
-              l.city, l.state, l.board, l.class_grade, l.tags,
+              l.address, l.city, l.state, l.region, l.tags,
               l.score, l.routed_from, l.converted_at, l.last_activity_at, l.created_at, l.updated_at,
               u.full_name assignee_name, s.label stage_label, s.color stage_color
        FROM leads l
@@ -187,8 +186,8 @@ r.get("/counts", wrap(async (req, res) => {
   const [w, p] = where({ ...req, query: {} }); const by = await rows(`SELECT l.source, count(*)::int n FROM leads l WHERE ${w} GROUP BY l.source`, p);
   res.json({ total: by.reduce((a, b) => a + b.n, 0), bySource: Object.fromEntries(by.map((b) => [b.source, b.n])), routed: (await one(`SELECT count(*)::int n FROM leads l WHERE ${w} AND l.routed_from IS NOT NULL`, p)).n });
 }));
-r.get("/export", wrap(async (req, res) => { const [w, p] = where(req); const d = await rows(`SELECT l.name,l.phone,l.email,l.source,l.stage,l.category,l.sub_category,l.campaign,l.ad_set,l.priority,l.created_at FROM leads l LEFT JOIN users u ON u.id=l.assigned_to WHERE ${w} ORDER BY l.created_at DESC`, p);
-  res.type("text/csv").send(toCsv(["name", "phone", "email", "source", "stage", "category", "sub_category", "campaign", "ad_set", "priority", "created_at"], d)); }));
+r.get("/export", wrap(async (req, res) => { const [w, p] = where(req); const d = await rows(`SELECT l.name,l.phone,l.email,l.address,l.city,l.state,l.source,l.stage,l.category,l.sub_category,l.campaign,l.ad_set,l.priority,l.created_at FROM leads l LEFT JOIN users u ON u.id=l.assigned_to WHERE ${w} ORDER BY l.created_at DESC`, p);
+  res.type("text/csv").send(toCsv(["name", "phone", "email", "address", "city", "state", "source", "stage", "category", "sub_category", "campaign", "ad_set", "priority", "created_at"], d)); }));
 r.get("/check-duplicate", wrap(async (req, res) => {
   const clean = normPhone(req.query.phone || "");
   const tail = clean.replace(/\D/g, "").slice(-10);
@@ -227,9 +226,9 @@ r.post("/duplicates/merge", wrap(async (req, res) => {
 }));
 r.post("/", wrap(async (req, res) => {
   const b = req.body; if (!b.name && !b.phone) throw bad("Name or phone is required"); const phone = normPhone(b.phone);
-  const l = await one(`INSERT INTO leads(tenant_id,name,phone,email,company,source,stage,assigned_to,priority,campaign,ad_set,category,sub_category,region,state,city,board,class_grade,qualification,parent_name,custom_fields,created_by,last_activity_at)
-    VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT slug FROM pipeline_stages WHERE tenant_id=$1 ORDER BY is_default DESC, position LIMIT 1),'new_inquiry'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,now()) RETURNING *`,
-    [req.user.tid, b.name, phone, b.email, b.company, b.source || "manual", b.stage, b.assigned_to || (isManager(req.user) ? null : req.user.uid), b.priority || "medium", b.campaign, b.ad_set, b.category || null, b.sub_category || null, b.region, b.state, b.city, b.board, b.class_grade, b.qualification, b.parent_name, b.custom_fields || {}, req.user.uid]);
+  const l = await one(`INSERT INTO leads(tenant_id,name,phone,email,company,source,stage,assigned_to,priority,campaign,ad_set,category,sub_category,region,state,city,address,qualification,custom_fields,created_by,last_activity_at)
+    VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,(SELECT slug FROM pipeline_stages WHERE tenant_id=$1 ORDER BY is_default DESC, position LIMIT 1),'new_inquiry'),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now()) RETURNING *`,
+    [req.user.tid, b.name, phone, b.email, b.company, b.source || "manual", b.stage, b.assigned_to || (isManager(req.user) ? null : req.user.uid), b.priority || "medium", b.campaign, b.ad_set, b.category || null, b.sub_category || null, b.region, b.state, b.city, b.address || null, b.qualification || null, b.custom_fields || {}, req.user.uid]);
   await logActivity(req.user.tid, l.id, req.user.uid, "lead_created", "Lead created", null, { source: l.source });
   if (!l.assigned_to) await routeLeadToCounselor(req.user.tid, l).catch(() => {});
   const score = await recomputeLeadScore(req.user.tid, l.id);
@@ -275,10 +274,10 @@ r.post("/import", wrap(async (req, res) => { // body: { rows:[{name,phone,email,
   for (let i = 0; i < toInsert.length; i += 200) {
     const chunk = toInsert.slice(i, i + 200);
     await q(
-      `INSERT INTO leads(tenant_id,name,phone,email,source,campaign,category,sub_category,city,state,board,class_grade,created_by,last_activity_at)
-       SELECT $1, nm, ph, em, $2, cmp, cat, subcat, ct, st, brd, grd, $3, now()
-       FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[])
-         AS t(nm, ph, em, cmp, cat, subcat, ct, st, brd, grd)`,
+      `INSERT INTO leads(tenant_id,name,phone,email,source,campaign,category,sub_category,address,city,state,created_by,last_activity_at)
+       SELECT $1, nm, ph, em, $2, cmp, cat, subcat, adr, ct, st, $3, now()
+       FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[])
+         AS t(nm, ph, em, cmp, cat, subcat, adr, ct, st)`,
       [
         req.user.tid,
         source,
@@ -289,10 +288,9 @@ r.post("/import", wrap(async (req, res) => { // body: { rows:[{name,phone,email,
         chunk.map((x) => x.campaign || null),
         chunk.map((x) => x.category || null),
         chunk.map((x) => x.sub_category || null),
+        chunk.map((x) => x.address || null),
         chunk.map((x) => x.city || null),
         chunk.map((x) => x.state || null),
-        chunk.map((x) => x.board || null),
-        chunk.map((x) => x.class_grade || null),
       ]
     );
   }
@@ -332,7 +330,7 @@ r.get("/:id", wrap(async (req, res) => {
 }));
 r.patch("/:id", wrap(async (req, res) => {
   const cur = await one("SELECT * FROM leads WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL", [req.params.id, req.user.tid]); if (!cur) throw bad("Not found", 404);
-  const allowed = ["name", "phone", "email", "company", "stage", "assigned_to", "priority", "campaign", "ad_set", "category", "sub_category", "region", "state", "city", "board", "class_grade", "qualification", "parent_name", "tags", "custom_fields"];
+  const allowed = ["name", "phone", "email", "company", "stage", "assigned_to", "priority", "campaign", "ad_set", "category", "sub_category", "region", "state", "city", "address", "qualification", "tags", "custom_fields"];
   const sets = [], p = [], changed = {}; for (const k of allowed) if (k in req.body && JSON.stringify(req.body[k]) !== JSON.stringify(cur[k])) { p.push(req.body[k]); sets.push(`${k}=$${p.length}`); changed[k] = { from: cur[k], to: req.body[k] }; }
   if (!sets.length) return res.json(cur);
   p.push(req.params.id); const l = await one(`UPDATE leads SET ${sets.join(",")}, updated_at=now(), last_activity_at=now() WHERE id=$${p.length} RETURNING *`, p);

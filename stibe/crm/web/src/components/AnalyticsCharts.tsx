@@ -249,7 +249,33 @@ export function MarketingLeadsVsMessagesPie({ data }: { data: { name: string; va
   );
 }
 
+const OUTCOME_COLORS: Record<string, string> = {
+  connected: "#10b981",
+  answered: "#06b6d4",
+  no_answer: "#f59e0b",
+  "no answer": "#f59e0b",
+  busy: "#f97316",
+  missed: "#e11d48",
+  failed: "#ef4444",
+  voicemail: "#8b5cf6",
+  unknown: "#6366f1",
+};
+
+const OUTCOME_DEFS = [
+  { key: "connected", label: "Connected", color: OUTCOME_COLORS.connected },
+  { key: "answered", label: "Answered", color: OUTCOME_COLORS.answered },
+  { key: "no answer", label: "No Answer", color: OUTCOME_COLORS["no answer"] },
+  { key: "no_answer", label: "No Answer", color: OUTCOME_COLORS.no_answer },
+  { key: "busy", label: "Busy", color: OUTCOME_COLORS.busy },
+  { key: "missed", label: "Missed", color: OUTCOME_COLORS.missed },
+  { key: "failed", label: "Failed", color: OUTCOME_COLORS.failed },
+  { key: "voicemail", label: "Voicemail", color: OUTCOME_COLORS.voicemail },
+];
+
 export function CallsTrendLine({ data }: { data: any[] }) {
+  const activeSeries = OUTCOME_DEFS.filter(
+    (s) => s.key === "connected" || s.key === "no answer" || s.key === "busy" || data.some((d) => Number(d?.[s.key] || 0) > 0)
+  );
   return (
     <ChartShell
       chartId="calls-trend-line"
@@ -257,11 +283,7 @@ export function CallsTrendLine({ data }: { data: any[] }) {
       xKey="d"
       xLabel="Day"
       height={240}
-      series={[
-        { key: "connected", label: "Connected", color: "var(--chart-3)" },
-        { key: "no answer", label: "No Answer", color: "var(--chart-4)" },
-        { key: "busy", label: "Busy", color: "#ef4444" },
-      ]}
+      series={activeSeries}
     >
       {({ todayLabel }) => (
         <div className="h-64">
@@ -274,9 +296,9 @@ export function CallsTrendLine({ data }: { data: any[] }) {
               {todayLabel && (
                 <ReferenceLine x={todayLabel} stroke="var(--brand)" strokeDasharray="4 3" label={{ value: "Today", fontSize: 10, fill: "var(--brand)" }} />
               )}
-              <Line dataKey="connected" stroke="var(--chart-3)" strokeWidth={2} />
-              <Line dataKey="no answer" stroke="var(--chart-4)" strokeWidth={2} />
-              <Line dataKey="busy" stroke="#ef4444" strokeWidth={2} />
+              {activeSeries.map((s) => (
+                <Line key={s.key} dataKey={s.key} name={s.label} stroke={s.color} strokeWidth={2.25} dot={data.length <= 4 ? { r: 3 } : false} />
+              ))}
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -375,8 +397,8 @@ export function SalesCallOutcomesBar({ data }: { data: any[] }) {
               <Tooltip contentStyle={TOOLTIP_STYLE} />
               <Bar dataKey="n" name="Calls" radius={[6, 6, 0, 0]}>
                 {data.map((entry: any, i: number) => {
-                  const map: Record<string, string> = { connected: "#10b981", answered: "#10b981", no_answer: "#f59e0b", "no answer": "#f59e0b", busy: "#f97316", failed: "#ef4444", missed: "#ef4444" };
-                  return <Cell key={entry.outcome || i} fill={map[String(entry.outcome || "").toLowerCase()] || COLORS[i % COLORS.length]} />;
+                  const k = String(entry.outcome || "").trim().toLowerCase();
+                  return <Cell key={entry.outcome || i} fill={OUTCOME_COLORS[k] || COLORS[i % COLORS.length]} />;
                 })}
               </Bar>
             </BarChart>

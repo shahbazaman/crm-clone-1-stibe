@@ -1,8 +1,8 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { q, one, rows, wrap, bad, logActivity } from "../util.js";
 import { sendIgText, sendIgMedia } from "../integrations/instagram.js";
 import { ai } from "../integrations/ai.js";
-import { isR2Configured, createUploadPresignedUrl } from "../storage.js";
+import { isR2Configured, createUploadPresignedUrl, uploadObjectBuffer } from "../storage.js";
 import { recomputeLeadScore } from "../scoring.js";
 import { need } from "../auth.js";
 
@@ -134,6 +134,24 @@ r.post(
     }
     if (!isR2Configured()) throw bad("Object storage is not configured (set AWS_* or R2_* env vars)", 412);
     res.status(201).json(await createUploadPresignedUrl({ tenantId: req.user.tid, filename, contentType: mime }));
+  })
+);
+
+r.post(
+  "/upload-file",
+  express.raw({ type: "*/*", limit: "20mb" }),
+  wrap(async (req, res) => {
+    const filename = String(req.query.filename || req.headers["x-file-name"] || "attachment.jpg").slice(0, 120);
+    const mime = String(req.query.content_type || req.headers["content-type"] || "image/jpeg").split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_IG_MEDIA_MIME.has(mime)) {
+      throw bad("Unsupported file type (allowed: JPG/PNG/WebP, MP3/M4A/OGG/AAC, MP4)", 400);
+    }
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) throw bad("Empty file upload", 400);
+    if (!isR2Configured()) throw bad("Object storage is not configured (set AWS_* or R2_* env vars)", 412);
+    const type = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : "video";
+    const stored = await uploadObjectBuffer({ tenantId: req.user.tid, folder: "instagram", filename, contentType: mime, buffer: buf });
+    res.status(201).json({ ok: true, storage: "s3", type, mime, filename, ...stored });
   })
 );
 

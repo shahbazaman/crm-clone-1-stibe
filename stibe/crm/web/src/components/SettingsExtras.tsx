@@ -86,7 +86,7 @@ export function KnowledgeBasePanel() {
       <div className="rounded-2xl border border-border bg-card p-4 space-y-2.5">
         <div className="text-sm font-bold">Test RAG Retrieval</div>
         <div className="flex gap-2">
-          <input className="input flex-1" placeholder="Ask a test question (e.g. Plus Two fees?)" value={testQ} onChange={(e) => setTestQ(e.target.value)} />
+          <input className="input flex-1" placeholder="Ask a test question (e.g. Tourist visa processing fee?)" value={testQ} onChange={(e) => setTestQ(e.target.value)} />
           <button type="button" className="btn btn-ghost" onClick={runSearch}>
             <Search size={13} /> Search
           </button>

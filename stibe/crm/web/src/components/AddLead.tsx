@@ -57,11 +57,16 @@ export default function AddLead({ open, onClose, onDone }: { open: boolean; onCl
         <Field label="Email">
           <input className="input" placeholder="lead@example.com" value={f.email || ""} onChange={set("email")} />
         </Field>
-        <Field label="Board">
-          <input className="input" placeholder="e.g. CBSE / ICSE / State" value={f.board || ""} onChange={set("board")} />
+        <div className="col-span-2">
+          <Field label="Address">
+            <input className="input" placeholder="Street, apartment, landmark…" value={f.address || ""} onChange={set("address")} />
+          </Field>
+        </div>
+        <Field label="City">
+          <input className="input" placeholder="e.g. Kochi / Dubai" value={f.city || ""} onChange={set("city")} />
         </Field>
-        <Field label="Class">
-          <input className="input" placeholder="e.g. 10th / Plus Two" value={f.class_grade || ""} onChange={set("class_grade")} />
+        <Field label="State / Region">
+          <input className="input" placeholder="e.g. Kerala / UAE" value={f.state || ""} onChange={set("state")} />
         </Field>
         <Field label="Department / Category">
           <input list="lead-cat-list" className="input" placeholder="e.g. Global Visa" value={f.category || ""} onChange={set("category")} />

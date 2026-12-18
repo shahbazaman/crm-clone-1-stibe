@@ -120,17 +120,47 @@ export async function checkOverlongBreaks(onlyUserId = null) {
   return claimed.length;
 }
 
-/** Create due callback/task notifications for all tenants without duplicating alerts. */
+/** Create near-due (next 60 min) and due/overdue callback/task notifications for all tenants without duplicating alerts. */
 export async function scanDueReminders() {
-  const { rows: due } = { rows: await rows("SELECT r.id, r.tenant_id, r.assigned_to, r.lead_id, r.title FROM reminders r WHERE r.status='pending' AND r.due_at <= now() AND r.due_at >= now() - interval '24 hours' AND r.assigned_to IS NOT NULL AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.tenant_id=r.tenant_id AND n.user_id=r.assigned_to AND n.link='/reminders' AND n.title='Reminder due: ' || r.title AND n.created_at > now() - interval '6 hours') LIMIT 200") };
-  if (!due.length) return 0;
+  const nearAndDue = await rows(
+    `SELECT r.id, r.tenant_id, COALESCE(r.assigned_to, r.created_by) AS target_uid, r.lead_id, r.title, r.due_at,
+            (r.due_at > now()) AS is_upcoming,
+            CASE
+              WHEN r.due_at > now() THEN 'Task due soon: ' || r.title
+              ELSE 'Reminder due: ' || r.title
+            END AS notif_title,
+            CASE
+              WHEN r.due_at > now() THEN 'Due at ' || to_char(r.due_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon, HH12:MI AM') || ' IST'
+              ELSE 'Follow-up task requires attention'
+            END AS notif_body
+     FROM reminders r
+     WHERE r.status='pending'
+       AND r.due_at <= now() + interval '60 minutes'
+       AND r.due_at >= now() - interval '24 hours'
+       AND COALESCE(r.assigned_to, r.created_by) IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM notifications n
+         WHERE n.tenant_id=r.tenant_id
+           AND n.user_id=COALESCE(r.assigned_to, r.created_by)
+           AND n.link='/reminders'
+           AND n.title IN ('Task due soon: ' || r.title, 'Reminder due: ' || r.title)
+           AND n.created_at > now() - interval '6 hours'
+       )
+     LIMIT 200`
+  );
+  if (!nearAndDue.length) return 0;
   await q(
     `INSERT INTO notifications(tenant_id,user_id,title,body,link)
-     SELECT tid, uid, title, 'Follow-up task requires attention', '/reminders'
-     FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS t(tid, uid, title)`,
-    [due.map((d) => d.tenant_id), due.map((d) => d.assigned_to), due.map((d) => "Reminder due: " + d.title)]
+     SELECT tid, uid, title, body, '/reminders'
+     FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[]) AS t(tid, uid, title, body)`,
+    [
+      nearAndDue.map((d) => d.tenant_id),
+      nearAndDue.map((d) => d.target_uid),
+      nearAndDue.map((d) => d.notif_title),
+      nearAndDue.map((d) => d.notif_body),
+    ]
   ).catch(() => {});
-  return due.length;
+  return nearAndDue.length;
 }
 
 /** Alert counselors/admins when open leads sit untouched past configured inactive_hours. */

@@ -148,29 +148,31 @@ export default function Pipeline() {
         title="Pipeline"
         sub={`${total.toLocaleString()} leads · ${stages.length} stages`}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-56">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative w-full sm:w-60">
               <Search
                 size={14}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
               />
               <input
-                className="input h-9 w-full pl-8 text-xs"
-                placeholder="Search..."
+                className="input !h-9 w-full !rounded-full bg-card !pl-9 !pr-3 text-xs shadow-xs"
+                placeholder="Search leads in pipeline…"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
             </div>
 
-            <div className="hidden items-center rounded-xl border border-border bg-card p-0.5 sm:inline-flex">
+            <div className="inline-flex h-9 items-center gap-0.5 rounded-full border border-border bg-subtle/80 p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => {
                   playSound("tab");
                   setView("grid");
                 }}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  view === "grid" ? "bg-foreground text-card" : "text-muted hover:text-foreground"
+                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-all ${
+                  view === "grid"
+                    ? "bg-card text-foreground shadow-xs ring-1 ring-black/5 dark:bg-zinc-800 dark:ring-white/10"
+                    : "text-muted hover:text-foreground"
                 }`}
                 title="5-column Grid view"
               >
@@ -183,10 +185,12 @@ export default function Pipeline() {
                   playSound("tab");
                   setView("board");
                 }}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  view === "board" ? "bg-foreground text-card" : "text-muted hover:text-foreground"
+                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-all ${
+                  view === "board"
+                    ? "bg-card text-foreground shadow-xs ring-1 ring-black/5 dark:bg-zinc-800 dark:ring-white/10"
+                    : "text-muted hover:text-foreground"
                 }`}
-                title="Horizontal Columns view"
+                title="Horizontal Board Row view"
               >
                 <Columns3 size={13} />
                 <span>Row</span>
@@ -195,7 +199,7 @@ export default function Pipeline() {
 
             <button
               type="button"
-              className="btn btn-brand h-9 cursor-pointer rounded-full px-4 text-xs font-semibold"
+              className="btn btn-brand h-9 px-4 text-xs"
               onClick={() => {
                 playSound("click");
                 setAdd(true);
@@ -336,7 +340,7 @@ export default function Pipeline() {
                 {s.count > (s.cards || []).length && (
                   <Link
                     href={`/leads?stage=${encodeURIComponent(s.slug)}`}
-                    className="block rounded-lg py-1.5 text-center text-[11px] font-medium text-muted transition hover:bg-subtle hover:text-foreground"
+                    className="btn btn-ghost mt-1 w-full justify-center !min-h-[30px] !py-1 text-[11px]"
                   >
                     +{(s.count - (s.cards || []).length).toLocaleString()} more · View all
                   </Link>
